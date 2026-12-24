@@ -66,13 +66,18 @@ public final class TrackingService extends Service implements LocationListener {
 
         try {
             lm = getSystemService(LocationManager.class);
-            for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+            for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER}) {
                 if (lm != null && lm.isProviderEnabled(p)) {
                     Location cached = lm.getLastKnownLocation(p);
-                    if (cached != null) lastLocation = cached;
-                    lm.requestLocationUpdates(p, 20000L, 25f, this, Looper.getMainLooper());
+                    if (cached != null && (lastLocation == null || cached.getTime() > lastLocation.getTime())) {
+                        lastLocation = cached;
+                    }
+                    if (!LocationManager.PASSIVE_PROVIDER.equals(p)) {
+                        lm.requestLocationUpdates(p, 15000L, 5f, this, Looper.getMainLooper());
+                    }
                 }
             }
+            if (lastLocation != null) sendPoint(lastLocation);
         } catch (Throwable ignored) {
         }
         return START_STICKY;
@@ -83,9 +88,13 @@ public final class TrackingService extends Service implements LocationListener {
         if (!running || loc == null) return;
         lastLocation = loc;
         long now = System.currentTimeMillis();
-        if (now - lastSentMs < 20000L) return;
-        lastSentMs = now;
+        if (now - lastSentMs < 15000L) return;
+        sendPoint(loc);
+    }
 
+    private void sendPoint(Location loc) {
+        long now = System.currentTimeMillis();
+        lastSentMs = now;
         try {
             JSONObject pt = new JSONObject()
                 .put("lat", loc.getLatitude())

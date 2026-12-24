@@ -66,8 +66,9 @@ final class SupportSignalingClient {
         new SecureRandom().nextBytes(keyBytes);
         String wsKey = Base64.encodeToString(keyBytes, Base64.NO_WRAP);
 
+        String hostHeader = (u.getPort() > 0) ? (host + ":" + u.getPort()) : host;
         String req = "GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\n" +
-            "Host: " + host + ":" + port + "\r\n" +
+            "Host: " + hostHeader + "\r\n" +
             "Upgrade: websocket\r\n" +
             "Connection: Upgrade\r\n" +
             "Sec-WebSocket-Key: " + wsKey + "\r\n" +

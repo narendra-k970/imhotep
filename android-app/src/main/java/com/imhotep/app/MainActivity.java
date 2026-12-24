@@ -635,9 +635,12 @@ public final class MainActivity extends Activity {
         try {
             LocationManager lm = getSystemService(LocationManager.class);
             if (lm == null) return null;
-            Location g = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-            Location n = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-            return g != null ? g : n;
+            Location best = null;
+            for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER}) {
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+            return best;
         } catch (Throwable e) {
             return null;
         }

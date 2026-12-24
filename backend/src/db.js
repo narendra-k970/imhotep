@@ -252,42 +252,6 @@ async function initDb() {
     // Seed monthly targets
     db.run('INSERT INTO targets VALUES (?,?,?,?,?,?)', [uuidv4(), aslamId, month, 150000, now, now]);
     db.run('INSERT INTO targets VALUES (?,?,?,?,?,?)', [uuidv4(), prafulId, month, 120000, now, now]);
-
-    // Seed a sample route plan for today
-    const planId = uuidv4();
-    db.run(
-      'INSERT INTO route_plans VALUES (?,?,?,?,?,?,?,?)',
-      [planId, aslamId, today, 'South Delhi Pharma Beat', 'Cover key Apollo & MedPlus outlets before 4 PM', 'in_progress', adminId, now]
-    );
-    db.run('INSERT INTO route_stops VALUES (?,?,?,?,?,?,?,?,?,?,?)', [uuidv4(), planId, 1, 'Apollo Pharmacy Okhla', 'Pharmacy', 'Okhla Phase 2, New Delhi', 28.5355, 77.2732, 'Rajesh Verma', 'visited', now - 3600000]);
-    db.run('INSERT INTO route_stops VALUES (?,?,?,?,?,?,?,?,?,?,?)', [uuidv4(), planId, 2, 'Fortis Escorts Dispensary', 'Hospital', 'Okhla Road, New Delhi', 28.5603, 77.2735, 'Dr. Meera Nair', 'pending', null]);
-    db.run('INSERT INTO route_stops VALUES (?,?,?,?,?,?,?,?,?,?,?)', [uuidv4(), planId, 3, 'Sanjeevani Distributors', 'Distributor', 'Kalkaji Main Market', 28.5494, 77.2591, 'Vikram Sethi', 'pending', null]);
-
-    // Seed sample attendance & GPS trail
-    const attId = uuidv4();
-    db.run(
-      'INSERT INTO attendance VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [attId, aslamId, today, now - 7200000, 28.5355, 77.2732, 12.5, '', null, null, null, 'on_duty', 'Started morning beat']
-    );
-    db.run('INSERT INTO gps_points VALUES (?,?,?,?,?,?,?,?,?)', [uuidv4(), aslamId, attId, 28.5355, 77.2732, 12, 0, now - 7000000, now]);
-    db.run('INSERT INTO gps_points VALUES (?,?,?,?,?,?,?,?,?)', [uuidv4(), aslamId, attId, 28.5421, 77.2708, 15, 24, now - 5400000, now]);
-    db.run('INSERT INTO gps_points VALUES (?,?,?,?,?,?,?,?,?)', [uuidv4(), aslamId, attId, 28.5494, 77.2591, 10, 18, now - 1800000, now]);
-
-    // Seed sample visit, order, and payment so target auto-decrement is immediately visible
-    const visitId = uuidv4();
-    db.run(
-      'INSERT INTO visits VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [visitId, aslamId, attId, null, 'Apollo Pharmacy Okhla', 'Rajesh Verma', '9811001122', 'Pharmacy', 'Restocked cardiac range; requested fast delivery.', today, 28.5355, 77.2732, 11, '', now - 3600000, now]
-    );
-    const orderId = uuidv4();
-    db.run(
-      'INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [orderId, aslamId, visitId, 'Apollo Pharmacy Okhla', 'IMH-CARDIO-500 (50 Packs)', 50, 650, 32500, 'Urgent dispatch', 'approved', 'MARG-2026-1042', 32500, month, now - 3000000]
-    );
-    db.run(
-      'INSERT INTO payments VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      [uuidv4(), aslamId, orderId, 'Apollo Pharmacy Okhla', 20000, 'upi', 'UPI442910883', 'Advance payment received', '', now - 2400000, now]
-    );
   }
 
   saveDb();

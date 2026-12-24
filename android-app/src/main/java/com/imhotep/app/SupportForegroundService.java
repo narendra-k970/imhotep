@@ -183,7 +183,6 @@ public final class SupportForegroundService extends Service {
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setAutoCancel(true)
             .setContentIntent(openPi)
-            .setFullScreenIntent(openPi, true)
             .addAction(new Notification.Action.Builder(null, "Review / Accept", openPi).build())
             .addAction(new Notification.Action.Builder(null, "Reject", rejectPi).build())
             .build();
