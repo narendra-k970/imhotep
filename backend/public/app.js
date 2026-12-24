@@ -1,7 +1,7 @@
 const state = {
   token: localStorage.getItem('imhotep_token') || '',
   user: null,
-  tab: 'overview',
+  tab: localStorage.getItem('imhotep_tab') || 'overview',
   reps: [],
 };
 
@@ -133,6 +133,7 @@ async function enterApp() {
   await loadReps();
   initRouteStopBuilder();
   initSupportSocket();
+  setActiveTab(state.tab);
   await refreshCurrentTab();
   if (!window._liveTimer) {
     window._liveTimer = setInterval(() => {
@@ -158,15 +159,22 @@ async function loadReps() {
 
 document.querySelectorAll('.nav-btn').forEach((btn) => {
   btn.addEventListener('click', async () => {
-    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    state.tab = btn.dataset.tab;
-    document.querySelectorAll('.tab-pane').forEach((p) => p.classList.add('hidden'));
-    $(`tab-${state.tab}`).classList.remove('hidden');
-    $('pageTitle').textContent = btn.textContent.trim();
+    setActiveTab(btn.dataset.tab);
     await refreshCurrentTab();
   });
 });
+
+function setActiveTab(tabName) {
+  state.tab = tabName || 'overview';
+  localStorage.setItem('imhotep_tab', state.tab);
+  document.querySelectorAll('.nav-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === state.tab);
+    if (b.dataset.tab === state.tab) $('pageTitle').textContent = b.textContent.trim();
+  });
+  document.querySelectorAll('.tab-pane').forEach((p) => p.classList.add('hidden'));
+  const pane = $(`tab-${state.tab}`);
+  if (pane) pane.classList.remove('hidden');
+}
 
 $('refreshBtn').addEventListener('click', refreshCurrentTab);
 $('filterDate').addEventListener('change', refreshCurrentTab);
@@ -897,9 +905,11 @@ async function loadSupport() {
     : '<tr><td colspan="6" class="muted">No support sessions recorded yet.</td></tr>';
 }
 
-// Auto-login if token exists
+// Auto-login if token exists (without flashing login screen or logging out on temporary network error)
 (async function boot() {
   if (!state.token) return;
+  $('authScreen').classList.add('hidden');
+  $('appShell').classList.remove('hidden');
   try {
     const me = await api('/api/auth/me');
     if (me.user.role === 'admin') {
@@ -908,7 +918,9 @@ async function loadSupport() {
     } else {
       logout();
     }
-  } catch {
-    logout();
+  } catch (err) {
+    if (state.token) {
+      toast('Reconnecting to server... ' + err.message);
+    }
   }
 })();
