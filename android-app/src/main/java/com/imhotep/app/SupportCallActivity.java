@@ -48,7 +48,11 @@ public final class SupportCallActivity extends Activity {
         if (mediaType == null) mediaType = "both";
 
         getSystemService(NotificationManager.class).cancel(202);
-        registerReceiver(endReceiver, new IntentFilter("com.imhotep.app.SUPPORT_ENDED"), Context.RECEIVER_NOT_EXPORTED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(endReceiver, new IntentFilter("com.imhotep.app.SUPPORT_ENDED"), Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(endReceiver, new IntentFilter("com.imhotep.app.SUPPORT_ENDED"));
+        }
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

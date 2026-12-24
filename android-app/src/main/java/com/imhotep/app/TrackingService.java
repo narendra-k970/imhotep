@@ -2,6 +2,7 @@ package com.imhotep.app;
 
 import android.app.*;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.location.*;
 import android.os.*;
 import org.json.JSONArray;
@@ -23,8 +24,11 @@ public final class TrackingService extends Service implements LocationListener {
     @Override
     public void onCreate() {
         super.onCreate();
-        NotificationChannel ch = new NotificationChannel("imhotep_duty", "On-Duty Tracking", NotificationManager.IMPORTANCE_LOW);
-        getSystemService(NotificationManager.class).createNotificationChannel(ch);
+        try {
+            NotificationChannel ch = new NotificationChannel("imhotep_duty", "On-Duty Tracking", NotificationManager.IMPORTANCE_LOW);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) nm.createNotificationChannel(ch);
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -35,20 +39,30 @@ public final class TrackingService extends Service implements LocationListener {
         }
         if (running) return START_STICKY;
 
-        PendingIntent open = PendingIntent.getActivity(
-            this, 1, new Intent(this, MainActivity.class),
-            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
-        );
-        Notification n = new Notification.Builder(this, "imhotep_duty")
-            .setContentTitle("Imhotep · On Duty")
-            .setContentText("Live GPS route tracking is active.")
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setOngoing(true)
-            .setContentIntent(open)
-            .build();
+        try {
+            PendingIntent open = PendingIntent.getActivity(
+                this, 1, new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+            );
+            Notification n = new Notification.Builder(this, "imhotep_duty")
+                .setContentTitle("Imhotep · On Duty")
+                .setContentText("Your shift is currently active.")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .build();
 
-        startForeground(101, n);
-        running = true;
+            if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(101, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                startForeground(101, n);
+            }
+            running = true;
+        } catch (Throwable t) {
+            running = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
 
         try {
             lm = getSystemService(LocationManager.class);
@@ -59,7 +73,7 @@ public final class TrackingService extends Service implements LocationListener {
                     lm.requestLocationUpdates(p, 20000L, 25f, this, Looper.getMainLooper());
                 }
             }
-        } catch (SecurityException ignored) {
+        } catch (Throwable ignored) {
         }
         return START_STICKY;
     }
@@ -81,7 +95,7 @@ public final class TrackingService extends Service implements LocationListener {
                 .put("recorded_at", now);
             JSONObject body = new JSONObject().put("points", new JSONArray().put(pt));
             ApiClient.request(this, "POST", "/api/tracking/points", body, (ok, data, err) -> {});
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -89,8 +103,10 @@ public final class TrackingService extends Service implements LocationListener {
         running = false;
         try {
             if (lm != null) lm.removeUpdates(this);
-        } catch (Exception ignored) {}
-        stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {}
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {}
         stopSelf();
     }
 
@@ -99,7 +115,7 @@ public final class TrackingService extends Service implements LocationListener {
         running = false;
         try {
             if (lm != null) lm.removeUpdates(this);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         super.onDestroy();
     }
 }

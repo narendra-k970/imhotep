@@ -39,8 +39,8 @@ final class ApiClient {
                 URL url = new URL(baseUrl(ctx) + path);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod(method);
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
+                conn.setConnectTimeout(45000);
+                conn.setReadTimeout(45000);
                 String tok = token(ctx);
                 if (!tok.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + tok);
                 if (body != null) {
@@ -75,8 +75,8 @@ final class ApiClient {
                 URL url = new URL(baseUrl(ctx) + path);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
+                conn.setConnectTimeout(45000);
+                conn.setReadTimeout(45000);
                 conn.setDoOutput(true);
                 String tok = token(ctx);
                 if (!tok.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + tok);

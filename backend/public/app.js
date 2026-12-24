@@ -134,6 +134,11 @@ async function enterApp() {
   initRouteStopBuilder();
   initSupportSocket();
   await refreshCurrentTab();
+  if (!window._liveTimer) {
+    window._liveTimer = setInterval(() => {
+      if (state.token && state.tab === 'overview') loadOverview().catch(() => {});
+    }, 15000);
+  }
 }
 
 async function loadReps() {
@@ -251,7 +256,24 @@ async function loadGpsTrail() {
     return;
   }
   const data = await api(`/api/tracking/route?repId=${encodeURIComponent(repId)}&date=${encodeURIComponent(date)}`);
+  const routePlanData = await api(`/api/routes?repId=${encodeURIComponent(repId)}&date=${encodeURIComponent(date)}`);
   const pts = data.points || [];
+
+  const plans = routePlanData.routes || [];
+  if (plans.length > 0) {
+    const allStops = plans.flatMap((p) => p.stops || []);
+    const visitedCnt = allStops.filter((s) => s.status === 'visited').length;
+    $('beatCoverage').innerHTML = `
+      <div style="font-size:12.5px;margin-bottom:6px">
+        <strong>Beat Plan Coverage (${esc(date)}):</strong> ${visitedCnt} / ${allStops.length} stores visited
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        ${allStops.map((s) => `<span class="badge ${s.status === 'visited' ? 'badge-green' : 'badge-amber'}">#${s.seq} ${esc(s.outlet_name)} (${esc(s.status)})</span>`).join('')}
+      </div>
+    `;
+  } else {
+    $('beatCoverage').innerHTML = `<span class="muted">No beat plan assigned for ${esc(date)}.</span>`;
+  }
 
   if (pts.length === 0) {
     svg.innerHTML = `<text x="320" y="155" text-anchor="middle" fill="#5a6d75" font-size="14">No GPS points recorded for this date</text>`;

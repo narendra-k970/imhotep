@@ -5,10 +5,12 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.*;
 import android.location.*;
+import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
@@ -20,21 +22,28 @@ public final class MainActivity extends Activity {
     static final int NAVY = 0xFF07394F;
     static final int BLUE = 0xFF023382;
     static final int GREEN = 0xFF00AC70;
-    static final int BG = 0xFFF4F8F9;
-    static final int INK = 0xFF16242B;
+    static final int BG = 0xFFF2F6F8;
+    static final int INK = 0xFF132229;
     static final int GRAY = 0xFF5A6D75;
+    static final int LINE = 0xFFDCE6EA;
 
     static final int REQ_LOC = 101;
+    static final int REQ_INIT_PERMS = 102;
     static final int REQ_CAM_SELFIE = 201;
     static final int REQ_CAM_VISIT = 202;
 
     Typeface pop;
+    LinearLayout rootShell;
+    LinearLayout topBar;
+    ScrollView scroll;
     LinearLayout body;
-    String tab = "Today";
+    LinearLayout bottomNav;
+
+    String tab = "Home";
+    String subForm = ""; // "", "visit", "order", "payment"
 
     byte[] pendingSelfieJpeg = null;
     byte[] pendingVisitJpeg = null;
-    ImageView selfiePreview = null;
     ImageView visitPreview = null;
     String prefillCompany = "";
     String prefillStopId = "";
@@ -44,13 +53,40 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         pop = Typeface.createFromAsset(getAssets(), "Poppins-Regular.ttf");
 
-        ScrollView scroll = new ScrollView(this);
+        if (getWindow() != null) {
+            getWindow().setStatusBarColor(NAVY);
+        }
+
+        rootShell = new LinearLayout(this);
+        rootShell.setOrientation(LinearLayout.VERTICAL);
+        rootShell.setBackgroundColor(BG);
+        rootShell.setFitsSystemWindows(true);
+
+        topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setBackgroundColor(0xFFFFFFFF);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(16), dp(12), dp(16), dp(12));
+        topBar.setElevation(dp(3));
+        rootShell.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
+
+        scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
         body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(14), dp(16), dp(28));
-        scroll.addView(body);
-        setContentView(scroll);
+        body.setPadding(dp(16), dp(14), dp(16), dp(20));
+        scroll.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        rootShell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setBackgroundColor(0xFFFFFFFF);
+        bottomNav.setElevation(dp(8));
+        bottomNav.setPadding(dp(8), dp(8), dp(8), dp(10));
+        rootShell.addView(bottomNav, new LinearLayout.LayoutParams(-1, -2));
+
+        setContentView(rootShell);
 
         if (isLoggedIn()) startSupportSignaling();
         render();
@@ -59,7 +95,7 @@ public final class MainActivity extends Activity {
     void startSupportSignaling() {
         try {
             startForegroundService(new Intent(this, SupportForegroundService.class).setAction(SupportForegroundService.ACTION_START_SIGNALING));
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     int dp(int v) {
@@ -73,13 +109,20 @@ public final class MainActivity extends Activity {
         return g;
     }
 
+    GradientDrawable cardBg(int color, int radiusDp, int strokeColor) {
+        GradientDrawable g = pill(color, radiusDp);
+        if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
+        return g;
+    }
+
     LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(pill(0xFFFFFFFF, 14));
-        c.setPadding(dp(16), dp(16), dp(16), dp(16));
+        c.setBackground(cardBg(0xFFFFFFFF, 16, LINE));
+        c.setPadding(dp(18), dp(16), dp(18), dp(18));
+        c.setElevation(dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(12);
+        lp.bottomMargin = dp(14);
         body.addView(c, lp);
         return c;
     }
@@ -96,6 +139,18 @@ public final class MainActivity extends Activity {
         return t;
     }
 
+    TextView badgePill(LinearLayout p, String text, int bg, int fg) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(11);
+        b.setTextColor(fg);
+        b.setTypeface(pop, Typeface.BOLD);
+        b.setBackground(pill(bg, 20));
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        p.addView(b);
+        return b;
+    }
+
     EditText input(LinearLayout p, String label, String defVal, int inputType) {
         txt(p, label, 12, NAVY, true);
         EditText e = new EditText(this);
@@ -103,13 +158,28 @@ public final class MainActivity extends Activity {
         e.setInputType(inputType);
         e.setTextSize(14);
         e.setTextColor(INK);
+        e.setHintTextColor(0xFF94A3B8);
         e.setTypeface(pop);
-        e.setBackground(pill(BG, 8));
-        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        e.setBackground(cardBg(0xFFF8FBFC, 10, 0xFFC5D5DC));
+        e.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(10);
+        lp.bottomMargin = dp(12);
         p.addView(e, lp);
         return e;
+    }
+
+    Spinner dropdown(LinearLayout p, String label, String[] options) {
+        txt(p, label, 12, NAVY, true);
+        Spinner sp = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(ad);
+        sp.setBackground(cardBg(0xFFF8FBFC, 10, 0xFFC5D5DC));
+        sp.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(46));
+        lp.bottomMargin = dp(12);
+        p.addView(sp, lp);
+        return sp;
     }
 
     Button btn(LinearLayout p, String label, int bg, int fg, Runnable onClick) {
@@ -119,11 +189,12 @@ public final class MainActivity extends Activity {
         b.setTextSize(14);
         b.setTextColor(fg);
         b.setTypeface(pop, Typeface.BOLD);
-        b.setBackground(pill(bg, 10));
-        b.setPadding(dp(14), dp(12), dp(14), dp(12));
+        b.setBackground(pill(bg, 12));
+        b.setPadding(dp(16), dp(12), dp(16), dp(12));
+        b.setStateListAnimator(null);
         b.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(6);
+        lp.topMargin = dp(8);
         p.addView(b, lp);
         return b;
     }
@@ -138,151 +209,404 @@ public final class MainActivity extends Activity {
 
     void render() {
         body.removeAllViews();
-
-        // Header
-        LinearLayout hdr = new LinearLayout(this);
-        hdr.setOrientation(LinearLayout.HORIZONTAL);
-        hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(0, dp(4), 0, dp(12));
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.logo);
-        logo.setAdjustViewBounds(true);
-        hdr.addView(logo, new LinearLayout.LayoutParams(dp(125), dp(34)));
-        TextView badge = new TextView(this);
-        badge.setText(isLoggedIn() ? (TrackingService.running ? "  ● ON DUTY" : "  ○ OFF DUTY") : "  FIELD APP");
-        badge.setTextSize(12);
-        badge.setTextColor(TrackingService.running ? GREEN : GRAY);
-        badge.setTypeface(pop, Typeface.BOLD);
-        hdr.addView(badge);
-        body.addView(hdr);
+        topBar.removeAllViews();
+        bottomNav.removeAllViews();
 
         if (!isLoggedIn()) {
+            topBar.setVisibility(View.GONE);
+            bottomNav.setVisibility(View.GONE);
+            body.setGravity(Gravity.CENTER);
             renderLogin();
             return;
         }
 
-        // Bottom-style top nav tabs
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(-1, -2);
-        navLp.bottomMargin = dp(12);
-        for (String t : new String[]{"Today", "Route", "Log", "Setup"}) {
-            Button b = new Button(this);
-            b.setText(t);
-            b.setAllCaps(false);
-            b.setTextSize(13);
-            boolean active = t.equals(tab);
-            b.setBackground(pill(active ? NAVY : 0xFFFFFFFF, 10));
-            b.setTextColor(active ? 0xFFFFFFFF : NAVY);
-            b.setTypeface(pop, Typeface.BOLD);
-            b.setOnClickListener(v -> {
-                tab = t;
+        topBar.setVisibility(View.VISIBLE);
+        bottomNav.setVisibility(View.VISIBLE);
+        body.setGravity(Gravity.TOP);
+
+        // Top Bar
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        logo.setAdjustViewBounds(true);
+        topBar.addView(logo, new LinearLayout.LayoutParams(dp(116), dp(32)));
+
+        View spacer = new View(this);
+        topBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        boolean onDuty = TrackingService.running;
+        badgePill(topBar, onDuty ? "● ON DUTY" : "○ OFF DUTY", onDuty ? 0xFFE2F7EF : 0xFFE2E8F0, onDuty ? 0xFF065F46 : 0xFF475569);
+
+        // Bottom Navigation with Icons
+        int[] navIcons = {
+            android.R.drawable.ic_menu_today,
+            android.R.drawable.ic_menu_directions,
+            android.R.drawable.ic_menu_edit,
+            android.R.drawable.ic_menu_myplaces
+        };
+        String[][] tabs = {
+            {"Home", "Home"},
+            {"Route", "Route"},
+            {"Log", "Activity"},
+            {"Setup", "Profile"}
+        };
+        for (int idx = 0; idx < tabs.length; idx++) {
+            String key = tabs[idx][0], label = tabs[idx][1];
+            boolean active = key.equals(tab);
+            LinearLayout navItem = new LinearLayout(this);
+            navItem.setOrientation(LinearLayout.VERTICAL);
+            navItem.setGravity(Gravity.CENTER);
+            navItem.setBackground(pill(active ? 0xFFE8F3FF : 0x00000000, 12));
+            navItem.setPadding(dp(6), dp(6), dp(6), dp(6));
+            navItem.setOnClickListener(v -> {
+                tab = key;
+                subForm = "";
                 render();
             });
-            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(42), 1);
-            bp.setMargins(dp(2), 0, dp(2), 0);
-            nav.addView(b, bp);
-        }
-        body.addView(nav, navLp);
 
-        if ("Today".equals(tab)) renderToday();
+            ImageView ic = new ImageView(this);
+            ic.setImageResource(navIcons[idx]);
+            ic.setColorFilter(active ? BLUE : GRAY, PorterDuff.Mode.SRC_IN);
+            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            icLp.bottomMargin = dp(2);
+            navItem.addView(ic, icLp);
+
+            TextView tv = new TextView(this);
+            tv.setText(label);
+            tv.setTextSize(12);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextColor(active ? BLUE : GRAY);
+            tv.setTypeface(pop, active ? Typeface.BOLD : Typeface.NORMAL);
+            navItem.addView(tv);
+
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, -2, 1f);
+            nlp.setMargins(dp(4), 0, dp(4), 0);
+            bottomNav.addView(navItem, nlp);
+        }
+
+        if (!ApiClient.prefs(this).getBoolean("init_perms_asked", false)) {
+            requestInitialPermissions();
+        }
+        if ("Home".equals(tab)) renderHome();
         else if ("Route".equals(tab)) renderRoute();
-        else if ("Log".equals(tab)) renderLogMenu();
-        else renderSetup();
+        else if ("Log".equals(tab)) renderActivityTab();
+        else renderProfile();
     }
 
     // ---------------- LOGIN ----------------
     void renderLogin() {
-        LinearLayout c = card();
-        txt(c, "Rep Sign In", 22, NAVY, true);
-        txt(c, "Sign in with the phone/ID and password provided by your admin.", 13, GRAY, false);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(cardBg(0xFFFFFFFF, 20, LINE));
+        c.setPadding(dp(24), dp(28), dp(24), dp(26));
+        c.setElevation(dp(6));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.setMargins(dp(4), dp(12), dp(4), dp(12));
+        body.addView(c, clp);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        logo.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(160), dp(44));
+        logoLp.gravity = Gravity.CENTER_HORIZONTAL;
+        logoLp.bottomMargin = dp(18);
+        c.addView(logo, logoLp);
+
+        TextView title = txt(c, "Field Rep Portal", 22, NAVY, true);
+        title.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView sub = txt(c, "Sign in with your admin-issued phone & password.", 13, GRAY, false);
+        sub.setGravity(Gravity.CENTER_HORIZONTAL);
+        ((LinearLayout.LayoutParams) sub.getLayoutParams()).bottomMargin = dp(18);
 
         EditText idEd = input(c, "Phone or Email", "", InputType.TYPE_CLASS_TEXT);
         idEd.setHint("e.g. 9876543210");
         EditText passEd = input(c, "Password", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         passEd.setHint("Enter password");
 
-        btn(c, "Sign In", BLUE, 0xFFFFFFFF, () -> {
+        TextView errTv = txt(c, "", 12, 0xFFBE123C, true);
+        errTv.setVisibility(View.GONE);
+
+        final Button[] signBtnRef = new Button[1];
+        signBtnRef[0] = btn(c, "Sign In", BLUE, 0xFFFFFFFF, () -> {
             String id = idEd.getText().toString().trim();
             String pw = passEd.getText().toString();
             if (id.isEmpty() || pw.isEmpty()) {
-                toast("Enter phone/email and password.");
+                errTv.setText("Please enter your phone/email and password.");
+                errTv.setVisibility(View.VISIBLE);
                 return;
             }
+            errTv.setVisibility(View.GONE);
+            signBtnRef[0].setEnabled(false);
+            signBtnRef[0].setText("Signing in...");
+
             try {
                 JSONObject bodyObj = new JSONObject().put("identifier", id).put("password", pw);
-                ApiClient.request(this, "POST", "/api/auth/login", bodyObj, (ok, data, err) -> {
+                ApiClient.request(this, "POST", "/api/auth/login", bodyObj, (ok, data, err) -> runOnUiThread(() -> {
+                    signBtnRef[0].setEnabled(true);
+                    signBtnRef[0].setText("Sign In");
                     if (!ok) {
-                        toast(err);
+                        errTv.setText(err != null ? err : "Login failed. Try again.");
+                        errTv.setVisibility(View.VISIBLE);
                         return;
                     }
                     JSONObject user = data.optJSONObject("user");
                     ApiClient.prefs(this).edit()
                         .putString("token", data.optString("token"))
                         .putString("user_name", user != null ? user.optString("name") : "Rep")
+                        .putString("user_phone", user != null ? user.optString("phone") : "")
                         .putString("user_territory", user != null ? user.optString("territory") : "")
                         .apply();
                     startSupportSignaling();
-                    runOnUiThread(this::render);
-                });
+                    render();
+                }));
             } catch (Exception ex) {
-                toast(ex.getMessage());
+                signBtnRef[0].setEnabled(true);
+                signBtnRef[0].setText("Sign In");
+                errTv.setText(ex.getMessage());
+                errTv.setVisibility(View.VISIBLE);
             }
         });
     }
 
-    // ---------------- TODAY (TARGET + ATTENDANCE) ----------------
-    void renderToday() {
+    // ---------------- HOME (HERO DUTY CARD + TARGET + QUICK ACTIONS) ----------------
+    void renderHome() {
         String name = ApiClient.prefs(this).getString("user_name", "Field Rep");
         String territory = ApiClient.prefs(this).getString("user_territory", "");
 
-        LinearLayout c1 = card();
-        txt(c1, "Welcome, " + name, 19, NAVY, true);
-        if (!territory.isEmpty()) txt(c1, "Territory: " + territory, 13, GRAY, false);
+        // 1. Hero Duty Card
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable heroBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{NAVY, BLUE});
+        heroBg.setCornerRadius(dp(18));
+        hero.setBackground(heroBg);
+        hero.setPadding(dp(20), dp(18), dp(20), dp(20));
+        hero.setElevation(dp(4));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+        hlp.bottomMargin = dp(14);
+        body.addView(hero, hlp);
 
-        TextView targetTv = txt(c1, "Loading monthly target...", 13, BLUE, true);
+        txt(hero, "Hello, " + name, 21, 0xFFFFFFFF, true);
+        if (!territory.isEmpty()) {
+            txt(hero, "Territory · " + territory, 12, 0xFF9AF0CE, true);
+        }
+
+        View divider = new View(this);
+        divider.setBackgroundColor(0x28FFFFFF);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(1));
+        dlp.setMargins(0, dp(10), 0, dp(12));
+        hero.addView(divider, dlp);
+
+        if (!TrackingService.running) {
+            txt(hero, "Daily Attendance", 14, 0xFFFFFFFF, true);
+            txt(hero, "Take a live selfie to mark your attendance and start duty.", 12, 0xFFD7E9EE, false);
+
+            if (pendingSelfieJpeg != null) {
+                ImageView iv = new ImageView(this);
+                iv.setImageBitmap(BitmapFactory.decodeByteArray(pendingSelfieJpeg, 0, pendingSelfieJpeg.length));
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(92), dp(92));
+                ilp.topMargin = dp(8);
+                ilp.bottomMargin = dp(4);
+                hero.addView(iv, ilp);
+            }
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setPadding(0, dp(8), 0, 0);
+
+            Button camBtn = new Button(this);
+            camBtn.setText(pendingSelfieJpeg == null ? "Take Selfie" : "Retake");
+            camBtn.setAllCaps(false);
+            camBtn.setTextSize(13);
+            camBtn.setTextColor(0xFFFFFFFF);
+            camBtn.setTypeface(pop, Typeface.BOLD);
+            camBtn.setBackground(pill(0x33FFFFFF, 12));
+            camBtn.setStateListAnimator(null);
+            camBtn.setOnClickListener(v -> openCamera(REQ_CAM_SELFIE));
+            LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+            cbp.rightMargin = dp(6);
+            btnRow.addView(camBtn, cbp);
+
+            Button inBtn = new Button(this);
+            inBtn.setText("Check In & Start");
+            inBtn.setAllCaps(false);
+            inBtn.setTextSize(13);
+            inBtn.setTextColor(0xFF04281B);
+            inBtn.setTypeface(pop, Typeface.BOLD);
+            inBtn.setBackground(pill(GREEN, 12));
+            inBtn.setStateListAnimator(null);
+            inBtn.setOnClickListener(v -> doCheckIn());
+            LinearLayout.LayoutParams ibp = new LinearLayout.LayoutParams(0, dp(46), 1.35f);
+            ibp.leftMargin = dp(6);
+            btnRow.addView(inBtn, ibp);
+
+            hero.addView(btnRow);
+        } else {
+            txt(hero, "● Duty Active", 15, 0xFF9AF0CE, true);
+            txt(hero, "Your shift is active with Imhotep Office.", 12, 0xFFD7E9EE, false);
+            btn(hero, "Check Out (End Duty)", 0xFFFFE4E6, 0xFFBE123C, this::doCheckOut);
+        }
+
+        // 2. Monthly Target Card with Progress Bar
+        LinearLayout tCard = card();
+        LinearLayout tHead = new LinearLayout(this);
+        tHead.setOrientation(LinearLayout.HORIZONTAL);
+        tHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tTitle = new TextView(this);
+        tTitle.setText("Monthly Sales Target");
+        tTitle.setTextSize(16);
+        tTitle.setTextColor(NAVY);
+        tTitle.setTypeface(pop, Typeface.BOLD);
+        tHead.addView(tTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView pctBadge = badgePill(tHead, "...", 0xFFDBEAFE, BLUE);
+        tCard.addView(tHead);
+
+        TextView remBig = txt(tCard, "Loading target...", 22, NAVY, true);
+        ((LinearLayout.LayoutParams) remBig.getLayoutParams()).topMargin = dp(6);
+
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        pb.setProgress(0);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, dp(10));
+        pblp.topMargin = dp(6);
+        pblp.bottomMargin = dp(10);
+        tCard.addView(pb, pblp);
+
+        TextView statsLine = txt(tCard, "Target: —  ·  Completed: —  ·  Orders: —", 12, GRAY, false);
+
         ApiClient.request(this, "GET", "/api/targets", null, (ok, data, err) -> runOnUiThread(() -> {
             if (!ok || data == null) {
-                targetTv.setText("Could not load target (" + err + ")");
+                remBig.setText("Target unavailable");
+                statsLine.setText(err != null ? err : "Pull to refresh");
                 return;
             }
             JSONArray arr = data.optJSONArray("targets");
             if (arr != null && arr.length() > 0) {
                 JSONObject t = arr.optJSONObject(0);
-                targetTv.setText(
-                    "Monthly Target (" + t.optString("target_month") + "): ₹" + Math.round(t.optDouble("target_amount")) +
-                    "\nCompleted: ₹" + Math.round(t.optDouble("achieved_amount")) + " (" + t.optDouble("completion_pct") + "%)" +
-                    "\nRemaining: ₹" + Math.round(t.optDouble("remaining_amount"))
-                );
+                double tgt = t.optDouble("target_amount");
+                double ach = t.optDouble("achieved_amount");
+                double rem = t.optDouble("remaining_amount");
+                double pct = t.optDouble("completion_pct");
+                int ordersCnt = t.optInt("orders_count");
+
+                pctBadge.setText(pct + "% Done");
+                remBig.setText("₹" + Math.round(rem) + " Remaining");
+                pb.setProgress((int) Math.round(pct));
+                statsLine.setText("Target: ₹" + Math.round(tgt) + "  ·  Achieved: ₹" + Math.round(ach) + "  ·  " + ordersCnt + " Orders");
             } else {
-                targetTv.setText("No monthly target assigned yet.");
+                pctBadge.setText("No Target");
+                remBig.setText("No target assigned");
+                statsLine.setText("Ask your admin to set a monthly target.");
             }
         }));
 
-        LinearLayout c2 = card();
-        txt(c2, "Daily Attendance & Live GPS", 17, NAVY, true);
-        if (!TrackingService.running) {
-            txt(c2, "Take a selfie to mark today's attendance with your GPS location.", 13, GRAY, false);
-            selfiePreview = new ImageView(this);
-            if (pendingSelfieJpeg != null) {
-                selfiePreview.setImageBitmap(BitmapFactory.decodeByteArray(pendingSelfieJpeg, 0, pendingSelfieJpeg.length));
-                c2.addView(selfiePreview, new LinearLayout.LayoutParams(dp(120), dp(120)));
-            }
-            btn(c2, pendingSelfieJpeg == null ? "1. Capture Attendance Selfie" : "Retake Selfie", 0xFFE6EFF2, NAVY, () -> openCamera(REQ_CAM_SELFIE));
-            btn(c2, "2. Check In & Start Duty", GREEN, 0xFF04281B, this::doCheckIn);
-        } else {
-            txt(c2, "You are ON DUTY. Live GPS points are syncing to Admin.", 13, GREEN, true);
-            btn(c2, "Check Out (End Duty)", 0xFFFFE4E6, 0xFFBE123C, this::doCheckOut);
+        // 3. Quick Actions 2x2 Grid
+        txt(body, "Quick Actions", 15, NAVY, true);
+        LinearLayout r1 = new LinearLayout(this);
+        r1.setOrientation(LinearLayout.HORIZONTAL);
+        r1.addView(quickTile("Log Visit", "Store photo & notes", BLUE, () -> { tab = "Log"; subForm = "visit"; render(); }), tileLp(true));
+        r1.addView(quickTile("Book Order", "Auto-updates target", GREEN, () -> { tab = "Log"; subForm = "order"; render(); }), tileLp(false));
+        body.addView(r1);
+
+        LinearLayout r2 = new LinearLayout(this);
+        r2.setOrientation(LinearLayout.HORIZONTAL);
+        r2.addView(quickTile("Collect Payment", "UPI / Cash / UTR", 0xFFB45309, () -> { tab = "Log"; subForm = "payment"; render(); }), tileLp(true));
+        r2.addView(quickTile("Today's Route", "View assigned stops", NAVY, () -> { tab = "Route"; subForm = ""; render(); }), tileLp(false));
+        body.addView(r2);
+    }
+
+    LinearLayout.LayoutParams tileLp(boolean left) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.bottomMargin = dp(10);
+        if (left) lp.rightMargin = dp(6);
+        else lp.leftMargin = dp(6);
+        return lp;
+    }
+
+    LinearLayout quickTile(String title, String sub, int accent, Runnable onClick) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setBackground(cardBg(0xFFFFFFFF, 14, LINE));
+        tile.setPadding(dp(14), dp(14), dp(14), dp(14));
+        tile.setElevation(dp(2));
+        tile.setOnClickListener(v -> onClick.run());
+
+        View dot = new View(this);
+        dot.setBackground(pill(accent, 6));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(28), dp(6));
+        dlp.bottomMargin = dp(10);
+        tile.addView(dot, dlp);
+
+        txt(tile, title, 14, NAVY, true);
+        txt(tile, sub, 11, GRAY, false);
+        return tile;
+    }
+
+    void requestInitialPermissions() {
+        ApiClient.prefs(this).edit().putBoolean("init_perms_asked", true).apply();
+        ArrayList<String> reqs = new ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) reqs.add(Manifest.permission.CAMERA);
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) reqs.add(Manifest.permission.RECORD_AUDIO);
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) reqs.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) reqs.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) reqs.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (!reqs.isEmpty()) {
+            requestPermissions(reqs.toArray(new String[0]), REQ_INIT_PERMS);
         }
     }
 
+    // ---------------- CAMERA & PERMISSIONS ----------------
     void openCamera(int reqCode) {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, reqCode);
             return;
         }
-        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-        startActivityForResult(intent, reqCode);
+        try {
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            if (reqCode == REQ_CAM_SELFIE) {
+                intent.putExtra("android.intent.extras.CAMERA_FACING", 1);
+                intent.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
+            }
+            startActivityForResult(intent, reqCode);
+        } catch (Throwable ex) {
+            toast("Camera error: " + ex.getMessage());
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAM_SELFIE || requestCode == REQ_CAM_VISIT) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                openCamera(requestCode);
+            } else if (!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+                showSettingsDialog("Camera Permission Required", "Please enable Camera permission in App Settings to take selfies and store photos.");
+            } else {
+                toast("Camera permission is required.");
+            }
+        } else if (requestCode == REQ_LOC) {
+            boolean hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            if (hasLoc) {
+                doCheckIn();
+            } else if (!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                showSettingsDialog("Location Permission Required", "Please enable Location permission in App Settings to Check In and track duty route.");
+            } else {
+                toast("Location permission is required to Check In.");
+            }
+        }
+    }
+
+    void showSettingsDialog(String title, String message) {
+        new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Open Settings", (d, w) -> {
+                Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                i.setData(Uri.fromParts("package", getPackageName(), null));
+                startActivity(i);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     @Override
@@ -299,7 +623,10 @@ public final class MainActivity extends Activity {
             render();
         } else if (reqCode == REQ_CAM_VISIT) {
             pendingVisitJpeg = bytes;
-            if (visitPreview != null) visitPreview.setImageBitmap(bmp);
+            if (visitPreview != null) {
+                visitPreview.setImageBitmap(bmp);
+                visitPreview.setVisibility(View.VISIBLE);
+            }
         }
     }
 
@@ -311,46 +638,50 @@ public final class MainActivity extends Activity {
             Location g = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             Location n = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
             return g != null ? g : n;
-        } catch (SecurityException e) {
+        } catch (Throwable e) {
             return null;
         }
     }
 
-    void ensurePermissionsAndRun(Runnable action) {
-        ArrayList<String> needed = new ArrayList<>();
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
-        }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS);
-        }
-        if (!needed.isEmpty()) {
-            requestPermissions(needed.toArray(new String[0]), REQ_LOC);
-            toast("Please grant Location & Notification permissions and tap Check In again.");
+    void doCheckIn() {
+        if (pendingSelfieJpeg == null) {
+            toast("Please take your selfie first to check in.");
+            openCamera(REQ_CAM_SELFIE);
             return;
         }
-        action.run();
-    }
+        boolean hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
 
-    void doCheckIn() {
-        ensurePermissionsAndRun(() -> {
-            Location loc = bestLocation();
-            Map<String, String> fields = new HashMap<>();
-            if (loc != null) {
-                fields.put("lat", String.valueOf(loc.getLatitude()));
-                fields.put("lon", String.valueOf(loc.getLongitude()));
-                fields.put("accuracy", String.valueOf(loc.getAccuracy()));
+        if (!hasLoc) {
+            ArrayList<String> reqs = new ArrayList<>();
+            reqs.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            reqs.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                reqs.add(Manifest.permission.POST_NOTIFICATIONS);
             }
-            ApiClient.uploadMultipart(this, "/api/attendance/check-in", fields, "selfie", pendingSelfieJpeg, "selfie.jpg", (ok, data, err) -> {
-                if (!ok) {
-                    toast(err);
-                    return;
-                }
-                pendingSelfieJpeg = null;
+            requestPermissions(reqs.toArray(new String[0]), REQ_LOC);
+            return;
+        }
+
+        Location loc = bestLocation();
+        Map<String, String> fields = new HashMap<>();
+        if (loc != null) {
+            fields.put("lat", String.valueOf(loc.getLatitude()));
+            fields.put("lon", String.valueOf(loc.getLongitude()));
+            fields.put("accuracy", String.valueOf(loc.getAccuracy()));
+        }
+        toast("Checking in...");
+        ApiClient.uploadMultipart(this, "/api/attendance/check-in", fields, "selfie", pendingSelfieJpeg, "selfie.jpg", (ok, data, err) -> {
+            if (!ok && (data == null || !data.has("attendance_id"))) {
+                toast(err != null ? err : "Check-in failed.");
+                return;
+            }
+            pendingSelfieJpeg = null;
+            try {
                 startForegroundService(new Intent(this, TrackingService.class));
-                toast("Checked in! Live GPS tracking started.");
-                runOnUiThread(this::render);
-            });
+            } catch (Throwable ignored) {}
+            toast(ok ? "Checked in! Duty started." : "Resumed active duty shift.");
+            runOnUiThread(this::render);
         });
     }
 
@@ -362,8 +693,8 @@ public final class MainActivity extends Activity {
                 bodyObj.put("lat", loc.getLatitude()).put("lon", loc.getLongitude());
             }
             ApiClient.request(this, "POST", "/api/attendance/check-out", bodyObj, (ok, data, err) -> {
-                stopService(new Intent(this, TrackingService.class));
-                toast(ok ? "Checked out successfully." : err);
+                try { stopService(new Intent(this, TrackingService.class)); } catch (Throwable ignored) {}
+                toast(ok ? "Checked out successfully." : (err != null ? err : "Check-out failed."));
                 runOnUiThread(this::render);
             });
         } catch (Exception ex) {
@@ -373,9 +704,19 @@ public final class MainActivity extends Activity {
 
     // ---------------- ROUTE (DAY-WISE) ----------------
     void renderRoute() {
-        LinearLayout c = card();
-        txt(c, "Today's Assigned Route", 19, NAVY, true);
-        TextView status = txt(c, "Loading route plan...", 13, GRAY, false);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable hbg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{NAVY, BLUE});
+        hbg.setCornerRadius(dp(18));
+        header.setBackground(hbg);
+        header.setPadding(dp(20), dp(18), dp(20), dp(18));
+        header.setElevation(dp(4));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+        hlp.bottomMargin = dp(14);
+        body.addView(header, hlp);
+
+        txt(header, "Today's Beat Plan", 20, 0xFFFFFFFF, true);
+        TextView status = txt(header, "Loading your assigned route...", 13, 0xFFD7E9EE, false);
 
         ApiClient.request(this, "GET", "/api/routes/my", null, (ok, data, err) -> runOnUiThread(() -> {
             if (!ok || data == null) {
@@ -384,62 +725,220 @@ public final class MainActivity extends Activity {
             }
             JSONArray routes = data.optJSONArray("routes");
             if (routes == null || routes.length() == 0) {
-                status.setText("No route plan assigned for today (" + data.optString("date") + ").");
+                status.setText("No route assigned for today (" + data.optString("date") + ").");
+                LinearLayout empty = card();
+                txt(empty, "No Beat Plan Yet", 16, NAVY, true);
+                txt(empty, "Your admin has not assigned any store stops for today.", 13, GRAY, false);
                 return;
             }
-            status.setText("Date: " + data.optString("date"));
+            status.setText("Date: " + data.optString("date") + " · " + routes.length() + " Route(s)");
             for (int i = 0; i < routes.length(); i++) {
                 JSONObject r = routes.optJSONObject(i);
                 LinearLayout rc = card();
-                txt(rc, r.optString("title"), 16, BLUE, true);
-                if (!r.optString("notes").isEmpty()) txt(rc, r.optString("notes"), 13, GRAY, false);
+                LinearLayout rHead = new LinearLayout(this);
+                rHead.setOrientation(LinearLayout.HORIZONTAL);
+                rHead.setGravity(Gravity.CENTER_VERTICAL);
+                TextView rTitle = new TextView(this);
+                rTitle.setText(r.optString("title"));
+                rTitle.setTextSize(17);
+                rTitle.setTextColor(NAVY);
+                rTitle.setTypeface(pop, Typeface.BOLD);
+                rHead.addView(rTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+                String rSt = r.optString("status", "assigned");
+                badgePill(rHead, rSt.replace("_", " ").toUpperCase(), "completed".equals(rSt) ? 0xFFE2F7EF : 0xFFDBEAFE, "completed".equals(rSt) ? 0xFF065F46 : BLUE);
+                rc.addView(rHead);
+
+                if (!r.optString("notes").isEmpty()) {
+                    TextView nt = txt(rc, r.optString("notes"), 12, GRAY, false);
+                    ((LinearLayout.LayoutParams) nt.getLayoutParams()).topMargin = dp(4);
+                }
+
                 JSONArray stops = r.optJSONArray("stops");
-                if (stops != null) {
+                if (stops != null && stops.length() > 0) {
+                    btn(rc, "Navigate Full Route in Google Maps", BLUE, 0xFFFFFFFF, () -> openRouteInMaps(stops));
                     for (int j = 0; j < stops.length(); j++) {
                         JSONObject s = stops.optJSONObject(j);
                         String st = s.optString("status");
-                        txt(rc, "#" + s.optInt("seq") + " " + s.optString("outlet_name") + " (" + st.toUpperCase() + ")", 14, INK, true);
-                        txt(rc, s.optString("outlet_type") + " · " + s.optString("address") + (s.optString("contact_person").isEmpty() ? "" : " · Contact: " + s.optString("contact_person")), 12, GRAY, false);
+                        boolean visited = "visited".equals(st);
+
+                        LinearLayout stopCard = new LinearLayout(this);
+                        stopCard.setOrientation(LinearLayout.VERTICAL);
+                        stopCard.setBackground(cardBg(BG, 14, LINE));
+                        stopCard.setPadding(dp(14), dp(14), dp(14), dp(14));
+                        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+                        slp.topMargin = dp(10);
+                        rc.addView(stopCard, slp);
+
+                        LinearLayout topRow = new LinearLayout(this);
+                        topRow.setOrientation(LinearLayout.HORIZONTAL);
+                        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                        TextView seqBadge = new TextView(this);
+                        seqBadge.setText(String.valueOf(s.optInt("seq")));
+                        seqBadge.setTextSize(13);
+                        seqBadge.setTextColor(0xFFFFFFFF);
+                        seqBadge.setTypeface(pop, Typeface.BOLD);
+                        seqBadge.setGravity(Gravity.CENTER);
+                        seqBadge.setBackground(pill(visited ? GREEN : BLUE, 20));
+                        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                        sbp.rightMargin = dp(10);
+                        topRow.addView(seqBadge, sbp);
+
+                        TextView sName = new TextView(this);
+                        sName.setText(s.optString("outlet_name"));
+                        sName.setTextSize(15);
+                        sName.setTextColor(INK);
+                        sName.setTypeface(pop, Typeface.BOLD);
+                        topRow.addView(sName, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                        badgePill(topRow, st.toUpperCase(), visited ? 0xFFE2F7EF : 0xFFFEF3C7, visited ? 0xFF065F46 : 0xFFB45309);
+                        stopCard.addView(topRow);
+
+                        TextView meta = txt(stopCard, s.optString("outlet_type") + " · " + s.optString("address") + (s.optString("contact_person").isEmpty() ? "" : " · " + s.optString("contact_person")), 12, GRAY, false);
+                        ((LinearLayout.LayoutParams) meta.getLayoutParams()).topMargin = dp(6);
+
+                        LinearLayout actRow = new LinearLayout(this);
+                        actRow.setOrientation(LinearLayout.HORIZONTAL);
+                        actRow.setPadding(0, dp(8), 0, 0);
+
+                        Button navBtn = new Button(this);
+                        navBtn.setText("Navigate (Maps)");
+                        navBtn.setAllCaps(false);
+                        navBtn.setTextSize(12);
+                        navBtn.setTextColor(BLUE);
+                        navBtn.setTypeface(pop, Typeface.BOLD);
+                        navBtn.setBackground(cardBg(0xFFFFFFFF, 10, BLUE));
+                        navBtn.setStateListAnimator(null);
+                        navBtn.setOnClickListener(v -> openStopInMaps(s));
+                        LinearLayout.LayoutParams nbp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                        nbp.rightMargin = dp(6);
+                        actRow.addView(navBtn, nbp);
+
                         if ("pending".equals(st)) {
-                            btn(rc, "Log Visit Here", GREEN, 0xFF04281B, () -> {
+                            Button visBtn = new Button(this);
+                            visBtn.setText("Log Visit");
+                            visBtn.setAllCaps(false);
+                            visBtn.setTextSize(12);
+                            visBtn.setTextColor(0xFF04281B);
+                            visBtn.setTypeface(pop, Typeface.BOLD);
+                            visBtn.setBackground(pill(GREEN, 10));
+                            visBtn.setStateListAnimator(null);
+                            visBtn.setOnClickListener(v -> {
                                 prefillCompany = s.optString("outlet_name");
                                 prefillStopId = s.optString("id");
                                 tab = "Log";
+                                subForm = "visit";
                                 render();
                             });
+                            LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                            vbp.leftMargin = dp(6);
+                            actRow.addView(visBtn, vbp);
                         }
+                        stopCard.addView(actRow);
                     }
                 }
             }
         }));
     }
 
-    // ---------------- LOG (VISIT / ORDER / PAYMENT) ----------------
-    void renderLogMenu() {
-        LinearLayout c = card();
-        txt(c, "Field Activity Forms", 19, NAVY, true);
-        btn(c, "Log Outlet Visit + Store Photo", BLUE, 0xFFFFFFFF, this::renderVisitForm);
-        btn(c, "Book Sales Order (Updates Target)", GREEN, 0xFF04281B, this::renderOrderForm);
-        btn(c, "Record Payment Collection", 0xFFE6EFF2, NAVY, this::renderPaymentForm);
-        if (!prefillCompany.isEmpty()) {
-            renderVisitForm();
+    String stopQuery(JSONObject s) {
+        if (!s.isNull("lat") && !s.isNull("lon")) {
+            return s.optDouble("lat") + "," + s.optDouble("lon");
+        }
+        String q = s.optString("outlet_name") + " " + s.optString("address");
+        return Uri.encode(q.trim());
+    }
+
+    void openStopInMaps(JSONObject s) {
+        try {
+            Uri uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + stopQuery(s) + "&travelmode=driving");
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Throwable ex) {
+            toast("Could not open Google Maps: " + ex.getMessage());
         }
     }
 
+    void openRouteInMaps(JSONArray stops) {
+        try {
+            int n = stops.length();
+            String dest = stopQuery(stops.optJSONObject(n - 1));
+            StringBuilder url = new StringBuilder("https://www.google.com/maps/dir/?api=1&destination=").append(dest).append("&travelmode=driving");
+            if (n > 1) {
+                url.append("&waypoints=");
+                for (int i = 0; i < n - 1; i++) {
+                    if (i > 0) url.append("|");
+                    url.append(stopQuery(stops.optJSONObject(i)));
+                }
+            }
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url.toString())));
+        } catch (Throwable ex) {
+            toast("Could not open Google Maps: " + ex.getMessage());
+        }
+    }
+
+    // ---------------- ACTIVITY (VISIT / ORDER / PAYMENT) ----------------
+    void renderActivityTab() {
+        if ("visit".equals(subForm)) { renderVisitForm(); return; }
+        if ("order".equals(subForm)) { renderOrderForm(); return; }
+        if ("payment".equals(subForm)) { renderPaymentForm(); return; }
+
+        txt(body, "Field Activity", 20, NAVY, true);
+        TextView sub = txt(body, "Choose an activity to record and submit to office.", 13, GRAY, false);
+        ((LinearLayout.LayoutParams) sub.getLayoutParams()).bottomMargin = dp(12);
+
+        activityCard("Log Outlet Visit", "Record person met, store photo & GPS location", BLUE, () -> { subForm = "visit"; render(); });
+        activityCard("Book Sales Order", "Submit SKU, quantity & auto-update monthly target", GREEN, () -> { subForm = "order"; render(); });
+        activityCard("Record Payment Collection", "Log UPI, cash, cheque or bank transfer UTR", 0xFFB45309, () -> { subForm = "payment"; render(); });
+    }
+
+    void activityCard(String title, String desc, int accent, Runnable onClick) {
+        LinearLayout c = card();
+        c.setOnClickListener(v -> onClick.run());
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        View bar = new View(this);
+        bar.setBackground(pill(accent, 4));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(6), dp(42));
+        blp.rightMargin = dp(14);
+        row.addView(bar, blp);
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        txt(info, title, 16, NAVY, true);
+        txt(info, desc, 12, GRAY, false);
+        row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView arrow = new TextView(this);
+        arrow.setText("›");
+        arrow.setTextSize(26);
+        arrow.setTextColor(GRAY);
+        row.addView(arrow);
+
+        c.addView(row);
+    }
+
     void renderVisitForm() {
-        body.removeAllViews();
         LinearLayout c = card();
         txt(c, "Log Outlet Visit", 20, NAVY, true);
 
         EditText comp = input(c, "Company / Store Name", prefillCompany, InputType.TYPE_CLASS_TEXT);
         EditText person = input(c, "Person Met (Name)", "", InputType.TYPE_CLASS_TEXT);
         EditText phone = input(c, "Contact Phone (Optional)", "", InputType.TYPE_CLASS_PHONE);
-        EditText cat = input(c, "Category (Pharmacy / Hospital / Distributor)", "Pharmacy", InputType.TYPE_CLASS_TEXT);
+        Spinner cat = dropdown(c, "Category", new String[]{"Pharmacy", "Hospital", "Distributor", "Clinic", "Other"});
         EditText notes = input(c, "Discussion Notes", "", InputType.TYPE_CLASS_TEXT);
         EditText nextDt = input(c, "Next Visit Date (YYYY-MM-DD; optional)", "", InputType.TYPE_CLASS_TEXT);
+        nextDt.setHint("e.g. 2026-12-30");
 
         visitPreview = new ImageView(this);
-        c.addView(visitPreview, new LinearLayout.LayoutParams(dp(120), dp(120)));
+        visitPreview.setVisibility(pendingVisitJpeg != null ? View.VISIBLE : View.GONE);
+        if (pendingVisitJpeg != null) {
+            visitPreview.setImageBitmap(BitmapFactory.decodeByteArray(pendingVisitJpeg, 0, pendingVisitJpeg.length));
+        }
+        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(120), dp(120));
+        imgLp.bottomMargin = dp(8);
+        c.addView(visitPreview, imgLp);
         btn(c, "Capture Store / Selfie Photo", 0xFFE6EFF2, NAVY, () -> openCamera(REQ_CAM_VISIT));
 
         btn(c, "Submit Visit", BLUE, 0xFFFFFFFF, () -> {
@@ -449,34 +948,52 @@ public final class MainActivity extends Activity {
                 toast("Company name and Person met are required.");
                 return;
             }
+            if (pendingVisitJpeg == null) {
+                toast("Please capture store/selfie photo first.");
+                openCamera(REQ_CAM_VISIT);
+                return;
+            }
+            boolean hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            if (!hasLoc) {
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+                return;
+            }
+            Location loc = bestLocation();
+            if (loc == null) {
+                toast("GPS location not ready. Please turn on Location and try again.");
+                return;
+            }
             Map<String, String> f = new HashMap<>();
             f.put("company_name", co);
             f.put("person_met", pe);
             f.put("person_phone", phone.getText().toString().trim());
-            f.put("category", cat.getText().toString().trim());
+            f.put("category", String.valueOf(cat.getSelectedItem()));
             f.put("notes", notes.getText().toString().trim());
             f.put("next_visit_date", nextDt.getText().toString().trim());
             if (!prefillStopId.isEmpty()) f.put("route_stop_id", prefillStopId);
-            Location loc = bestLocation();
-            if (loc != null) {
-                f.put("lat", String.valueOf(loc.getLatitude()));
-                f.put("lon", String.valueOf(loc.getLongitude()));
-                f.put("accuracy", String.valueOf(loc.getAccuracy()));
-            }
+            f.put("lat", String.valueOf(loc.getLatitude()));
+            f.put("lon", String.valueOf(loc.getLongitude()));
+            f.put("accuracy", String.valueOf(loc.getAccuracy()));
+            toast("Uploading visit...");
             ApiClient.uploadMultipart(this, "/api/visits", f, "photo", pendingVisitJpeg, "visit.jpg", (ok, data, err) -> {
                 if (!ok) { toast(err); return; }
                 pendingVisitJpeg = null;
                 prefillCompany = "";
                 prefillStopId = "";
                 toast("Visit uploaded to Admin!");
-                runOnUiThread(() -> { tab = "Today"; render(); });
+                runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
             });
         });
-        btn(c, "Back", 0xFFFFFFFF, NAVY, this::render);
+        btn(c, "Back", 0xFFE6EFF2, NAVY, () -> {
+            prefillCompany = "";
+            prefillStopId = "";
+            subForm = "";
+            render();
+        });
     }
 
     void renderOrderForm() {
-        body.removeAllViews();
         LinearLayout c = card();
         txt(c, "Book Sales Order", 20, NAVY, true);
 
@@ -494,29 +1011,29 @@ public final class MainActivity extends Activity {
                     .put("qty", Integer.parseInt(qty.getText().toString().trim()))
                     .put("unit_price", Double.parseDouble(price.getText().toString().trim()))
                     .put("notes", notes.getText().toString().trim());
+                toast("Submitting order...");
                 ApiClient.request(this, "POST", "/api/orders", b, (ok, data, err) -> {
                     if (!ok) { toast(err); return; }
                     JSONObject t = data.optJSONObject("target");
                     toast(t != null
                         ? "Order saved! Remaining Target: ₹" + Math.round(t.optDouble("remaining_amount"))
                         : "Order saved!");
-                    runOnUiThread(() -> { tab = "Today"; render(); });
+                    runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
                 });
             } catch (Exception ex) {
                 toast("Check company, SKU, quantity, and price.");
             }
         });
-        btn(c, "Back", 0xFFFFFFFF, NAVY, this::render);
+        btn(c, "Back", 0xFFE6EFF2, NAVY, () -> { subForm = ""; render(); });
     }
 
     void renderPaymentForm() {
-        body.removeAllViews();
         LinearLayout c = card();
         txt(c, "Record Payment Collection", 20, NAVY, true);
 
         EditText comp = input(c, "Company / Store Name", "", InputType.TYPE_CLASS_TEXT);
         EditText amt = input(c, "Amount Collected (₹)", "", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        EditText mode = input(c, "Mode (upi / cash / bank_transfer / cheque)", "upi", InputType.TYPE_CLASS_TEXT);
+        Spinner mode = dropdown(c, "Payment Mode", new String[]{"upi", "cash", "bank_transfer", "cheque"});
         EditText ref = input(c, "Reference / UTR Number", "", InputType.TYPE_CLASS_TEXT);
         EditText notes = input(c, "Notes", "", InputType.TYPE_CLASS_TEXT);
 
@@ -525,34 +1042,99 @@ public final class MainActivity extends Activity {
                 JSONObject b = new JSONObject()
                     .put("company_name", comp.getText().toString().trim())
                     .put("amount", Double.parseDouble(amt.getText().toString().trim()))
-                    .put("mode", mode.getText().toString().trim().toLowerCase())
+                    .put("mode", String.valueOf(mode.getSelectedItem()))
                     .put("reference_no", ref.getText().toString().trim())
                     .put("notes", notes.getText().toString().trim());
+                toast("Recording payment...");
                 ApiClient.request(this, "POST", "/api/payments", b, (ok, data, err) -> {
                     if (!ok) { toast(err); return; }
                     toast("Payment recorded!");
-                    runOnUiThread(() -> { tab = "Today"; render(); });
+                    runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
                 });
             } catch (Exception ex) {
                 toast("Check company, amount, and payment mode.");
             }
         });
-        btn(c, "Back", 0xFFFFFFFF, NAVY, this::render);
+        btn(c, "Back", 0xFFE6EFF2, NAVY, () -> { subForm = ""; render(); });
     }
 
-    // ---------------- SETUP ----------------
-    void renderSetup() {
+    // ---------------- PROFILE / SETUP ----------------
+    void renderProfile() {
+        String name = ApiClient.prefs(this).getString("user_name", "Field Rep");
+        String phone = ApiClient.prefs(this).getString("user_phone", "");
+        String territory = ApiClient.prefs(this).getString("user_territory", "");
+
+        String initials = "FR";
+        String[] parts = name.trim().split("\\s+");
+        if (parts.length >= 2) initials = ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+        else if (parts.length == 1 && !parts[0].isEmpty()) initials = parts[0].substring(0, Math.min(2, parts[0].length())).toUpperCase();
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.HORIZONTAL);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable hbg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{NAVY, BLUE});
+        hbg.setCornerRadius(dp(18));
+        hero.setBackground(hbg);
+        hero.setPadding(dp(20), dp(20), dp(20), dp(20));
+        hero.setElevation(dp(4));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+        hlp.bottomMargin = dp(14);
+        body.addView(hero, hlp);
+
+        TextView avatar = new TextView(this);
+        avatar.setText(initials);
+        avatar.setTextSize(20);
+        avatar.setTextColor(NAVY);
+        avatar.setTypeface(pop, Typeface.BOLD);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(pill(0xFF9AF0CE, 30));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        alp.rightMargin = dp(16);
+        hero.addView(avatar, alp);
+
+        LinearLayout hInfo = new LinearLayout(this);
+        hInfo.setOrientation(LinearLayout.VERTICAL);
+        txt(hInfo, name, 20, 0xFFFFFFFF, true);
+        if (!territory.isEmpty()) txt(hInfo, territory, 13, 0xFF9AF0CE, true);
+        hero.addView(hInfo, new LinearLayout.LayoutParams(0, -2, 1f));
+
         LinearLayout c = card();
-        txt(c, "Account & Device Status", 19, NAVY, true);
-        txt(c, "Logged in as: " + ApiClient.prefs(this).getString("user_name", ""), 14, INK, true);
-        txt(c, "Device ID: " + SupportForegroundService.deviceId(this) + " · Support: " + (SupportForegroundService.signalingConnected ? "Online" : "Connecting"), 12, GRAY, false);
-        txt(c, "Connected to Imhotep Cloud Office", 12, GREEN, true);
+        txt(c, "Account & Device Details", 16, NAVY, true);
+        infoRow(c, "Phone / Login ID", phone.isEmpty() ? "—" : phone);
+        infoRow(c, "Territory", territory.isEmpty() ? "—" : territory);
+        infoRow(c, "Device ID", SupportForegroundService.deviceId(this));
+        infoRow(c, "Live Support", SupportForegroundService.signalingConnected ? "Online" : "Connecting");
+        infoRow(c, "Office Server", "Connected");
 
         btn(c, "Sign Out", 0xFFFFE4E6, 0xFFBE123C, () -> {
-            stopService(new Intent(this, TrackingService.class));
-            stopService(new Intent(this, SupportForegroundService.class));
+            try { stopService(new Intent(this, TrackingService.class)); } catch (Throwable ignored) {}
+            try { stopService(new Intent(this, SupportForegroundService.class)); } catch (Throwable ignored) {}
             ApiClient.prefs(this).edit().remove("token").apply();
             render();
         });
+    }
+
+    void infoRow(LinearLayout p, String label, String val) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(10), 0, dp(10));
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextSize(13);
+        l.setTextColor(GRAY);
+        l.setTypeface(pop);
+        row.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView v = new TextView(this);
+        v.setText(val);
+        v.setTextSize(13);
+        v.setTextColor(INK);
+        v.setTypeface(pop, Typeface.BOLD);
+        row.addView(v);
+        p.addView(row);
+
+        View div = new View(this);
+        div.setBackgroundColor(LINE);
+        p.addView(div, new LinearLayout.LayoutParams(-1, dp(1)));
     }
 }

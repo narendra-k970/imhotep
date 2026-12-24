@@ -99,7 +99,14 @@ public final class SupportForegroundService extends Service {
             .setOngoing(true)
             .setContentIntent(open)
             .build();
-        startForeground(201, n);
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(201, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(201, n);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private Notification buildActiveMediaNotification(String sessionId, String mediaType) {
