@@ -238,7 +238,14 @@ async function runTests() {
     const sessLog = await fetch(`${base}/api/support/sessions`, { headers: adminHdr }).then((r) => r.json());
     assert(sessLog.sessions.length >= 2);
 
-    console.log('ALL TESTS PASSED: Auth, Users, Day-wise Routes, Selfie Attendance, Live GPS, Visits, Orders, Payments, Targets & User-Accepted Live Support.');
+    // 13. Delete test route and test rep
+    const delRoute = await fetch(`${base}/api/routes/${route.id}`, { method: 'DELETE', headers: adminHdr });
+    assert.strictEqual(delRoute.status, 200);
+
+    const delRep = await fetch(`${base}/api/users/${rep.id}`, { method: 'DELETE', headers: adminHdr });
+    assert.strictEqual(delRep.status, 200);
+
+    console.log('ALL TESTS PASSED: Auth, Users, Day-wise Routes, Selfie Attendance, Live GPS, Visits, Orders, Payments, Targets, User-Accepted Live Support & Delete.');
   } finally {
     server.close();
     if (fs.existsSync(TEST_DB)) fs.unlinkSync(TEST_DB);

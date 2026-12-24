@@ -18,14 +18,14 @@ final class ApiClient {
         void onResult(boolean ok, JSONObject data, String error);
     }
 
+    static final String LIVE_BASE_URL = "https://imhotep-field-platform.onrender.com";
+
     static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences("imhotep_app", Context.MODE_PRIVATE);
     }
 
     static String baseUrl(Context ctx) {
-        String u = prefs(ctx).getString("base_url", "http://10.0.2.2:4000").trim();
-        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        return u;
+        return LIVE_BASE_URL;
     }
 
     static String token(Context ctx) {

@@ -352,6 +352,17 @@ $('routeForm').addEventListener('submit', async (e) => {
   }
 });
 
+window.deleteRoute = async (id, title) => {
+  if (!confirm(`Delete route "${title}"?`)) return;
+  try {
+    await api(`/api/routes/${id}`, { method: 'DELETE' });
+    toast('Route deleted!');
+    await loadRoutes();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
 async function loadRoutes() {
   const repId = $('filterRep').value;
   const qs = new URLSearchParams();
@@ -367,7 +378,11 @@ async function loadRoutes() {
                 <strong style="color:var(--ink);font-size:15px">${esc(r.title)}</strong>
                 <span class="muted"> · ${esc(r.rep_name)} · ${esc(r.route_date)}</span>
               </div>
-              <span class="badge ${r.status === 'completed' ? 'badge-green' : r.status === 'in_progress' ? 'badge-blue' : 'badge-amber'}">${esc(r.status.replace('_', ' '))}</span>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="badge ${r.status === 'completed' ? 'badge-green' : r.status === 'in_progress' ? 'badge-blue' : 'badge-amber'}">${esc(r.status.replace('_', ' '))}</span>
+                <button class="btn btn-danger btn-sm" onclick="deleteRoute('${esc(r.id)}','${esc(r.title)}')">Delete</button>
+              </div>
+            </div>
             </div>
             ${r.notes ? `<p class="muted" style="margin:0 0 8px">${esc(r.notes)}</p>` : ''}
             <div style="display:grid;gap:6px">
@@ -627,6 +642,18 @@ window.toggleUserActive = async (id, nextActive) => {
   }
 };
 
+window.deleteUser = async (id, name) => {
+  if (!confirm(`Delete rep "${name}" and all their test records?`)) return;
+  try {
+    await api(`/api/users/${id}`, { method: 'DELETE' });
+    toast('Rep deleted!');
+    await loadReps();
+    await loadUsers();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
 async function loadUsers() {
   const data = await api('/api/users');
   $('usersBody').innerHTML = data.users
@@ -638,8 +665,8 @@ async function loadUsers() {
         <td><span class="badge ${u.role === 'admin' ? 'badge-blue' : 'badge-gray'}">${esc(u.role)}</span></td>
         <td>${esc(u.territory || '—')}</td>
         <td><span class="badge ${u.active ? 'badge-green' : 'badge-red'}">${u.active ? 'Active' : 'Inactive'}</span></td>
-        <td>
-          ${u.role === 'rep' ? `<button class="btn btn-sm" onclick="toggleUserActive('${esc(u.id)}', ${!u.active})">${u.active ? 'Disable' : 'Enable'}</button>` : '<span class="muted">Protected</span>'}
+        <td style="display:flex;gap:6px;flex-wrap:wrap">
+          ${u.role === 'rep' ? `<button class="btn btn-sm" onclick="toggleUserActive('${esc(u.id)}', ${!u.active})">${u.active ? 'Disable' : 'Enable'}</button><button class="btn btn-danger btn-sm" onclick="deleteUser('${esc(u.id)}','${esc(u.name)}')">Delete</button>` : '<span class="muted">Protected</span>'}
         </td>
       </tr>
     `)

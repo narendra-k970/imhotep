@@ -132,6 +132,27 @@ function createApp(ioRef = null) {
     res.json({ ok: true });
   });
 
+  app.delete('/api/users/:id', requireAuth, requireAdmin, (req, res) => {
+    const existing = queryOne('SELECT * FROM users WHERE id = ?', [req.params.id]);
+    if (!existing) return res.status(404).json({ error: 'User not found' });
+    if (existing.role === 'admin' || existing.id === req.user.id) {
+      return res.status(400).json({ error: 'Cannot delete admin account' });
+    }
+    const uid = existing.id;
+    run('DELETE FROM support_sessions WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM devices WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM payments WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM orders WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM visits WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM gps_points WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM attendance WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM targets WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM route_stops WHERE route_plan_id IN (SELECT id FROM route_plans WHERE rep_id = ?)', [uid], false);
+    run('DELETE FROM route_plans WHERE rep_id = ?', [uid], false);
+    run('DELETE FROM users WHERE id = ?', [uid]);
+    res.json({ ok: true });
+  });
+
   // ---------------- ROUTE PLANS (DAY-WISE) ----------------
   function attachStops(plans) {
     return plans.map((p) => {
@@ -233,6 +254,14 @@ function createApp(ioRef = null) {
     run('UPDATE route_plans SET status = ? WHERE id = ?', [planStatus, stop.route_plan_id]);
 
     res.json({ ok: true, plan_status: planStatus });
+  });
+
+  app.delete('/api/routes/:id', requireAuth, requireAdmin, (req, res) => {
+    const plan = queryOne('SELECT id FROM route_plans WHERE id = ?', [req.params.id]);
+    if (!plan) return res.status(404).json({ error: 'Route plan not found' });
+    run('DELETE FROM route_stops WHERE route_plan_id = ?', [plan.id], false);
+    run('DELETE FROM route_plans WHERE id = ?', [plan.id]);
+    res.json({ ok: true });
   });
 
   // ---------------- ATTENDANCE (LOCATION + SELFIE) ----------------
@@ -530,6 +559,13 @@ function createApp(ioRef = null) {
       [nextStatus, nextInv, nextBilled, order.id]
     );
     res.json({ order: queryOne('SELECT * FROM orders WHERE id = ?', [order.id]) });
+  });
+
+  app.delete('/api/orders/:id', requireAuth, requireAdmin, (req, res) => {
+    const order = queryOne('SELECT id FROM orders WHERE id = ?', [req.params.id]);
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    run('DELETE FROM orders WHERE id = ?', [order.id]);
+    res.json({ ok: true });
   });
 
   // ---------------- PAYMENTS ----------------

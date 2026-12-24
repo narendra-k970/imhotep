@@ -195,21 +195,20 @@ public final class MainActivity extends Activity {
     void renderLogin() {
         LinearLayout c = card();
         txt(c, "Rep Sign In", 22, NAVY, true);
-        txt(c, "Connect to your Imhotep Node.js backend.", 13, GRAY, false);
+        txt(c, "Sign in with the phone/ID and password provided by your admin.", 13, GRAY, false);
 
-        EditText urlEd = input(c, "Server URL (Emulator: 10.0.2.2:4000 | Wi-Fi: PC IP)", ApiClient.baseUrl(this), InputType.TYPE_TEXT_VARIATION_URI);
-        EditText idEd = input(c, "Phone or Email", "9876543210", InputType.TYPE_CLASS_TEXT);
-        EditText passEd = input(c, "Password", "Rep@123456", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText idEd = input(c, "Phone or Email", "", InputType.TYPE_CLASS_TEXT);
+        idEd.setHint("e.g. 9876543210");
+        EditText passEd = input(c, "Password", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        passEd.setHint("Enter password");
 
         btn(c, "Sign In", BLUE, 0xFFFFFFFF, () -> {
-            String u = urlEd.getText().toString().trim();
             String id = idEd.getText().toString().trim();
             String pw = passEd.getText().toString();
-            if (u.isEmpty() || id.isEmpty() || pw.isEmpty()) {
-                toast("Enter server URL, phone, and password.");
+            if (id.isEmpty() || pw.isEmpty()) {
+                toast("Enter phone/email and password.");
                 return;
             }
-            ApiClient.prefs(this).edit().putString("base_url", u).apply();
             try {
                 JSONObject bodyObj = new JSONObject().put("identifier", id).put("password", pw);
                 ApiClient.request(this, "POST", "/api/auth/login", bodyObj, (ok, data, err) -> {
@@ -544,16 +543,11 @@ public final class MainActivity extends Activity {
     // ---------------- SETUP ----------------
     void renderSetup() {
         LinearLayout c = card();
-        txt(c, "Account & Server Setup", 19, NAVY, true);
+        txt(c, "Account & Device Status", 19, NAVY, true);
         txt(c, "Logged in as: " + ApiClient.prefs(this).getString("user_name", ""), 14, INK, true);
         txt(c, "Device ID: " + SupportForegroundService.deviceId(this) + " · Support: " + (SupportForegroundService.signalingConnected ? "Online" : "Connecting"), 12, GRAY, false);
+        txt(c, "Connected to Imhotep Cloud Office", 12, GREEN, true);
 
-        EditText urlEd = input(c, "Backend Server URL", ApiClient.baseUrl(this), InputType.TYPE_TEXT_VARIATION_URI);
-        btn(c, "Save Server URL", BLUE, 0xFFFFFFFF, () -> {
-            ApiClient.prefs(this).edit().putString("base_url", urlEd.getText().toString().trim()).apply();
-            startSupportSignaling();
-            toast("Server URL updated.");
-        });
         btn(c, "Sign Out", 0xFFFFE4E6, 0xFFBE123C, () -> {
             stopService(new Intent(this, TrackingService.class));
             stopService(new Intent(this, SupportForegroundService.class));
