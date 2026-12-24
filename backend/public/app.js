@@ -247,21 +247,22 @@ async function loadOverview() {
   await loadGpsTrail();
 }
 
+let leafletMap = null;
+let leafletLayerGroup = null;
+
 async function loadGpsTrail() {
   const repId = $('routeRepSelect').value;
   const date = $('filterDate').value || todayIST();
-  const svg = $('gpsSvg');
-  if (!repId) {
-    svg.innerHTML = '';
-    return;
-  }
+  const mapEl = $('liveMap');
+  if (!repId) return;
+
   const data = await api(`/api/tracking/route?repId=${encodeURIComponent(repId)}&date=${encodeURIComponent(date)}`);
   const routePlanData = await api(`/api/routes?repId=${encodeURIComponent(repId)}&date=${encodeURIComponent(date)}`);
   const pts = data.points || [];
-
   const plans = routePlanData.routes || [];
+  const allStops = plans.flatMap((p) => p.stops || []);
+
   if (plans.length > 0) {
-    const allStops = plans.flatMap((p) => p.stops || []);
     const visitedCnt = allStops.filter((s) => s.status === 'visited').length;
     $('beatCoverage').innerHTML = `
       <div style="font-size:12.5px;margin-bottom:6px">
@@ -275,37 +276,79 @@ async function loadGpsTrail() {
     $('beatCoverage').innerHTML = `<span class="muted">No beat plan assigned for ${esc(date)}.</span>`;
   }
 
-  if (pts.length === 0) {
-    svg.innerHTML = `<text x="320" y="155" text-anchor="middle" fill="#5a6d75" font-size="14">No GPS points recorded for this date</text>`;
-    $('mapLegend').textContent = `No GPS trail for ${date}.`;
+  if (typeof L === 'undefined') {
+    mapEl.innerHTML = '<div style="padding:24px;text-align:center" class="muted">Map library offline. Check internet connection.</div>';
     return;
   }
 
-  const lats = pts.map((p) => p.lat);
-  const lons = pts.map((p) => p.lon);
-  const minLat = Math.min(...lats), maxLat = Math.max(...lats);
-  const minLon = Math.min(...lons), maxLon = Math.max(...lons);
-  const spanLat = Math.max(0.004, maxLat - minLat);
-  const spanLon = Math.max(0.004, maxLon - minLon);
+  if (!leafletMap) {
+    leafletMap = L.map('liveMap').setView([28.6139, 77.2090], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(leafletMap);
+    leafletLayerGroup = L.layerGroup().addTo(leafletMap);
+  } else {
+    leafletLayerGroup.clearLayers();
+    setTimeout(() => leafletMap.invalidateSize(), 50);
+  }
 
-  const X = (lon) => 45 + ((lon - minLon) / spanLon) * 550;
-  const Y = (lat) => 265 - ((lat - minLat) / spanLat) * 220;
+  const boundsPts = [];
 
-  const poly = pts.map((p) => `${X(p.lon).toFixed(1)},${Y(p.lat).toFixed(1)}`).join(' ');
+  // Plot Beat Plan stops that have coordinates
+  allStops.forEach((s) => {
+    if (s.lat != null && s.lon != null) {
+      boundsPts.push([s.lat, s.lon]);
+      const col = s.status === 'visited' ? '#00ac70' : '#b45309';
+      L.circleMarker([s.lat, s.lon], {
+        radius: 8,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: col,
+        fillOpacity: 0.95
+      })
+        .bindPopup(`<strong>#${s.seq} ${esc(s.outlet_name)}</strong><br>${esc(s.outlet_type)} · ${esc(s.status)}<br>${esc(s.address || '')}`)
+        .addTo(leafletLayerGroup);
+    }
+  });
+
+  if (pts.length === 0) {
+    if (boundsPts.length > 0) leafletMap.fitBounds(boundsPts, { padding: [30, 30] });
+    $('mapLegend').textContent = `No GPS trail recorded for ${date}.`;
+    return;
+  }
+
+  const latlngs = pts.map((p) => [p.lat, p.lon]);
+  latlngs.forEach((ll) => boundsPts.push(ll));
+
+  if (latlngs.length > 1) {
+    L.polyline(latlngs, { color: '#023382', weight: 4, opacity: 0.85 }).addTo(leafletLayerGroup);
+  }
+
   const first = pts[0];
   const last = pts[pts.length - 1];
 
-  svg.innerHTML = `
-    <g stroke="#d5e3e8" stroke-width="1">
-      <line x1="40" y1="60" x2="600" y2="60" />
-      <line x1="40" y1="155" x2="600" y2="155" />
-      <line x1="40" y1="250" x2="600" y2="250" />
-    </g>
-    ${pts.length > 1 ? `<polyline points="${poly}" fill="none" stroke="#023382" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />` : ''}
-    ${pts.map((p) => `<circle cx="${X(p.lon).toFixed(1)}" cy="${Y(p.lat).toFixed(1)}" r="3.5" fill="#023382" />`).join('')}
-    <circle cx="${X(first.lon).toFixed(1)}" cy="${Y(first.lat).toFixed(1)}" r="7" fill="#00ac70" stroke="#fff" stroke-width="2" />
-    <circle cx="${X(last.lon).toFixed(1)}" cy="${Y(last.lat).toFixed(1)}" r="7" fill="#be123c" stroke="#fff" stroke-width="2" />
-  `;
+  L.circleMarker([first.lat, first.lon], {
+    radius: 7,
+    color: '#ffffff',
+    weight: 2,
+    fillColor: '#00ac70',
+    fillOpacity: 1
+  })
+    .bindPopup(`<strong>Start Point</strong><br>${fmtTime(first.recorded_at)}`)
+    .addTo(leafletLayerGroup);
+
+  L.circleMarker([last.lat, last.lon], {
+    radius: 8,
+    color: '#ffffff',
+    weight: 2,
+    fillColor: '#be123c',
+    fillOpacity: 1
+  })
+    .bindPopup(`<strong>Latest Position</strong><br>${fmtTime(last.recorded_at)}<br><a href="https://maps.google.com/?q=${last.lat},${last.lon}" target="_blank">Open in Google Maps</a>`)
+    .addTo(leafletLayerGroup);
+
+  leafletMap.fitBounds(boundsPts, { padding: [30, 30], maxZoom: 16 });
 
   $('mapLegend').innerHTML = `
     <span style="color:#00ac70;font-weight:700">● Start:</span> ${fmtTime(first.recorded_at)} &nbsp;|&nbsp;
