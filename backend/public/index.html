@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Imhotep Field Operations — Admin Dashboard</title>
+  <link rel="icon" href="/assets/mark.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+  <!-- Login Screen -->
+  <section id="authScreen" class="auth-screen">
+    <form id="loginForm" class="auth-card">
+      <img src="/assets/logo.png" alt="Imhotep" class="logo">
+      <h1>Admin Operations Portal</h1>
+      <p class="sub">Sign in to manage field reps, day-wise routes, attendance selfies, visits, orders, and monthly targets.</p>
+      <div class="field">
+        <label for="loginId">Email or Phone</label>
+        <input id="loginId" type="text" placeholder="admin@imhotep.in" value="admin@imhotep.in" required>
+      </div>
+      <div class="field">
+        <label for="loginPass">Password</label>
+        <input id="loginPass" type="password" placeholder="Enter password" value="Admin@123456" required>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%">Sign In to Dashboard</button>
+      <div id="loginErr" class="muted" style="color:var(--red);margin-top:10px"></div>
+      <div class="demo-hint">
+        <strong>Default Local Admin:</strong> <code>admin@imhotep.in</code> / <code>Admin@123456</code><br>
+        <strong>Sample Rep App Logins:</strong> <code>9876543210</code> or <code>9876543211</code> / <code>Rep@123456</code>
+      </div>
+    </form>
+  </section>
+
+  <!-- Main Dashboard Shell -->
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <img src="/assets/logo.png" alt="Imhotep">
+        <div>
+          <span>Field Control</span>
+        </div>
+      </div>
+      <nav class="nav-list">
+        <button class="nav-btn active" data-tab="overview">Overview &amp; Live GPS</button>
+        <button class="nav-btn" data-tab="routes">Route Plans (Day-wise)</button>
+        <button class="nav-btn" data-tab="attendance">Attendance &amp; Selfies</button>
+        <button class="nav-btn" data-tab="visits">Visits &amp; Store Photos</button>
+        <button class="nav-btn" data-tab="orders">Orders &amp; Payments</button>
+        <button class="nav-btn" data-tab="targets">Monthly Targets</button>
+        <button class="nav-btn" data-tab="support">Remote Live Support</button>
+        <button class="nav-btn" data-tab="users">Team &amp; Reps</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div id="adminName">Admin</div>
+        <div class="muted" style="color:#9ac0cc">Imhotep Node API v1.0</div>
+        <button id="logoutBtn" class="btn btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.2)">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <div class="topbar">
+        <h2 id="pageTitle">Overview &amp; Live Tracking</h2>
+        <div class="filters">
+          <input id="filterDate" type="date" class="inline-input" title="Filter Date">
+          <input id="filterMonth" type="month" class="inline-input" title="Target / Order Month">
+          <select id="filterRep" class="inline-input">
+            <option value="">All Field Reps</option>
+          </select>
+          <button id="refreshBtn" class="btn btn-primary btn-sm">Refresh</button>
+        </div>
+      </div>
+
+      <!-- TAB: OVERVIEW & LIVE GPS -->
+      <section id="tab-overview" class="tab-pane">
+        <div id="kpiGrid" class="kpi-grid"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>Live GPS Route &amp; Rep Positions</h3>
+              <select id="routeRepSelect" class="inline-input" style="min-width:170px"></select>
+            </div>
+            <div class="map-box">
+              <svg id="gpsSvg" class="map-svg" viewBox="0 0 640 310"></svg>
+              <div id="mapLegend" class="muted" style="margin-top:8px">Select a rep to view their GPS trail for the selected date.</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Active Field Reps</h3>
+              <span class="badge badge-green">Live Status</span>
+            </div>
+            <div id="liveRepsList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: ROUTE PLANS -->
+      <section id="tab-routes" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Assign Day-wise Route Plan</h3>
+          </div>
+          <form id="routeForm">
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+              <div class="field">
+                <label>Field Rep</label>
+                <select id="routeRepId" required></select>
+              </div>
+              <div class="field">
+                <label>Route Date</label>
+                <input id="routeDate" type="date" required>
+              </div>
+              <div class="field">
+                <label>Route Title</label>
+                <input id="routeTitle" type="text" placeholder="e.g. South Delhi Morning Beat" required>
+              </div>
+            </div>
+            <div class="field">
+              <label>Instructions / Notes</label>
+              <input id="routeNotes" type="text" placeholder="Optional instructions for the rep">
+            </div>
+            <div class="field">
+              <label>Stops / Outlets (in sequence)</label>
+              <div id="stopsContainer"></div>
+              <button type="button" id="addStopBtn" class="btn btn-sm">+ Add Another Stop</button>
+            </div>
+            <button type="submit" class="btn btn-primary">Assign Route Plan</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Assigned Route Plans</h3>
+          </div>
+          <div id="routesList"></div>
+        </div>
+      </section>
+
+      <!-- TAB: ATTENDANCE -->
+      <section id="tab-attendance" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Attendance &amp; Check-in Selfies</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Rep</th>
+                  <th>Date</th>
+                  <th>Check-in</th>
+                  <th>Check-out</th>
+                  <th>Location</th>
+                  <th>Selfie</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="attendanceBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: VISITS -->
+      <section id="tab-visits" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Outlet Visits, Contact Details &amp; Store Photos</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Rep</th>
+                  <th>Company / Store</th>
+                  <th>Person Met</th>
+                  <th>Notes &amp; Follow-up</th>
+                  <th>GPS</th>
+                  <th>Photo</th>
+                </tr>
+              </thead>
+              <tbody id="visitsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: ORDERS & PAYMENTS -->
+      <section id="tab-orders" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Booked Orders &amp; Invoicing</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Rep</th>
+                  <th>Company / Store</th>
+                  <th>SKU &amp; Qty</th>
+                  <th>Amount</th>
+                  <th>Invoice Ref</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="ordersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Payment Collections</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Rep</th>
+                  <th>Company / Store</th>
+                  <th>Amount</th>
+                  <th>Mode</th>
+                  <th>Reference</th>
+                  <th>Proof</th>
+                </tr>
+              </thead>
+              <tbody id="paymentsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: TARGETS -->
+      <section id="tab-targets" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Set Monthly Sales Target (Auto-Decrements on Orders)</h3>
+          </div>
+          <form id="targetForm" style="display:grid;grid-template-columns:1.5fr 1fr 1fr auto;gap:12px;align-items:end">
+            <div class="field" style="margin:0">
+              <label>Field Rep</label>
+              <select id="targetRepId" required></select>
+            </div>
+            <div class="field" style="margin:0">
+              <label>Month</label>
+              <input id="targetMonth" type="month" required>
+            </div>
+            <div class="field" style="margin:0">
+              <label>Monthly Target (₹)</label>
+              <input id="targetAmount" type="number" min="0" step="100" placeholder="150000" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Target</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Rep Target Progress</h3>
+          </div>
+          <div id="targetsList"></div>
+        </div>
+      </section>
+
+      <!-- TAB: REMOTE LIVE SUPPORT (USER-ACCEPTED) -->
+      <section id="tab-support" class="tab-pane hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>Registered Field Devices</h3>
+              <span class="badge badge-blue">User-Accepted Only</span>
+            </div>
+            <p class="muted" style="margin-top:0">Requests require explicit rep acceptance on the device. No audio or video is recorded or stored.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rep &amp; Device</th>
+                    <th>Status</th>
+                    <th>Last Seen</th>
+                    <th>Request Support</th>
+                  </tr>
+                </thead>
+                <tbody id="devicesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Live Support Stream</h3>
+              <button id="endSupportBtn" class="btn btn-danger btn-sm hidden">End Session</button>
+            </div>
+            <div id="supportStatus" class="muted" style="margin-bottom:10px">No active support session.</div>
+            <video id="supportVideo" autoplay playsinline style="width:100%;max-height:300px;background:#07394f;border-radius:10px"></video>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Support Session Audit Log</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Rep / Device</th>
+                  <th>Admin</th>
+                  <th>Media</th>
+                  <th>Status</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="supportLogBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: TEAM / USERS -->
+      <section id="tab-users" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Add New Field Rep or Admin</h3>
+          </div>
+          <form id="userForm" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:end">
+            <div class="field" style="margin:0">
+              <label>Full Name</label>
+              <input id="uName" type="text" placeholder="Rahul Verma" required>
+            </div>
+            <div class="field" style="margin:0">
+              <label>Phone</label>
+              <input id="uPhone" type="text" placeholder="9876543212" required>
+            </div>
+            <div class="field" style="margin:0">
+              <label>Territory</label>
+              <input id="uTerritory" type="text" placeholder="West Delhi">
+            </div>
+            <div class="field" style="margin:0">
+              <label>Password</label>
+              <input id="uPassword" type="password" placeholder="Min 6 chars" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Create Rep</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Team Directory</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Phone</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Territory</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="usersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Photo Lightbox / Order Modal -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div id="modalBody" class="modal"></div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,822 @@
+const state = {
+  token: localStorage.getItem('imhotep_token') || '',
+  user: null,
+  tab: 'overview',
+  reps: [],
+};
+
+const $ = (id) => document.getElementById(id);
+
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtMoney(n) {
+  return '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+}
+
+function fmtTime(ms) {
+  if (!ms) return '—';
+  return new Date(Number(ms)).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: 'short',
+  });
+}
+
+function todayIST() {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function monthIST() {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 7);
+}
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  if (opts.body && !(opts.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && state.token) {
+      logout();
+    }
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function openModal(html) {
+  $('modalBody').innerHTML = html;
+  $('modalBackdrop').classList.remove('hidden');
+}
+
+function closeModal() {
+  $('modalBackdrop').classList.add('hidden');
+  $('modalBody').innerHTML = '';
+}
+
+$('modalBackdrop').addEventListener('click', (e) => {
+  if (e.target === $('modalBackdrop')) closeModal();
+});
+
+window.showPhoto = (url, title) => {
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <strong style="color:var(--ink)">${esc(title)}</strong>
+      <button class="btn btn-sm" onclick="closeModal()">Close</button>
+    </div>
+    <img src="${esc(url)}" style="width:100%;border-radius:10px;max-height:70vh;object-fit:contain;background:#f4f8f9">
+  `);
+};
+window.closeModal = closeModal;
+
+function logout() {
+  state.token = '';
+  state.user = null;
+  localStorage.removeItem('imhotep_token');
+  $('appShell').classList.add('hidden');
+  $('authScreen').classList.remove('hidden');
+}
+
+$('logoutBtn').addEventListener('click', logout);
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('loginErr').textContent = '';
+  try {
+    const data = await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: $('loginId').value.trim(), password: $('loginPass').value },
+    });
+    if (data.user.role !== 'admin') {
+      $('loginErr').textContent = 'Only admin accounts can sign into the Office Dashboard.';
+      return;
+    }
+    state.token = data.token;
+    state.user = data.user;
+    localStorage.setItem('imhotep_token', data.token);
+    await enterApp();
+  } catch (err) {
+    $('loginErr').textContent = err.message;
+  }
+});
+
+async function enterApp() {
+  $('authScreen').classList.add('hidden');
+  $('appShell').classList.remove('hidden');
+  $('adminName').textContent = state.user.name;
+
+  if (!$('filterDate').value) $('filterDate').value = todayIST();
+  if (!$('filterMonth').value) $('filterMonth').value = monthIST();
+  if (!$('routeDate').value) $('routeDate').value = todayIST();
+  if (!$('targetMonth').value) $('targetMonth').value = monthIST();
+
+  await loadReps();
+  initRouteStopBuilder();
+  initSupportSocket();
+  await refreshCurrentTab();
+}
+
+async function loadReps() {
+  const data = await api('/api/users');
+  state.users = data.users;
+  state.reps = data.users.filter((u) => u.role === 'rep');
+
+  const repOptions = state.reps
+    .map((r) => `<option value="${esc(r.id)}">${esc(r.name)} (${esc(r.territory || r.phone)})</option>`)
+    .join('');
+
+  $('filterRep').innerHTML = `<option value="">All Field Reps</option>${repOptions}`;
+  $('routeRepId').innerHTML = repOptions;
+  $('targetRepId').innerHTML = repOptions;
+  $('routeRepSelect').innerHTML = repOptions;
+}
+
+document.querySelectorAll('.nav-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.tab = btn.dataset.tab;
+    document.querySelectorAll('.tab-pane').forEach((p) => p.classList.add('hidden'));
+    $(`tab-${state.tab}`).classList.remove('hidden');
+    $('pageTitle').textContent = btn.textContent.trim();
+    await refreshCurrentTab();
+  });
+});
+
+$('refreshBtn').addEventListener('click', refreshCurrentTab);
+$('filterDate').addEventListener('change', refreshCurrentTab);
+$('filterMonth').addEventListener('change', refreshCurrentTab);
+$('filterRep').addEventListener('change', refreshCurrentTab);
+$('routeRepSelect').addEventListener('change', loadGpsTrail);
+
+async function refreshCurrentTab() {
+  if (!state.token) return;
+  try {
+    if (state.tab === 'overview') await loadOverview();
+    else if (state.tab === 'routes') await loadRoutes();
+    else if (state.tab === 'attendance') await loadAttendance();
+    else if (state.tab === 'visits') await loadVisits();
+    else if (state.tab === 'orders') await loadOrdersAndPayments();
+    else if (state.tab === 'targets') await loadTargets();
+    else if (state.tab === 'support') await loadSupport();
+    else if (state.tab === 'users') await loadUsers();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+// ---------------- OVERVIEW & LIVE GPS ----------------
+async function loadOverview() {
+  const date = $('filterDate').value || todayIST();
+  const month = $('filterMonth').value || monthIST();
+  const [summary, liveData] = await Promise.all([
+    api(`/api/dashboard/summary?date=${encodeURIComponent(date)}&month=${encodeURIComponent(month)}`),
+    api('/api/tracking/live'),
+  ]);
+
+  const k = summary.kpis;
+  $('kpiGrid').innerHTML = `
+    <div class="kpi-card">
+      <div class="label">On Duty Now</div>
+      <div class="val">${k.on_duty_now} / ${k.total_reps}</div>
+      <div class="sub">${k.checked_in_today} checked in today</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Outlet Visits (${esc(date)})</div>
+      <div class="val">${k.visits_today}</div>
+      <div class="sub">Verified with person &amp; store</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Orders (${esc(month)})</div>
+      <div class="val">${fmtMoney(k.orders_month_amount)}</div>
+      <div class="sub">${k.orders_month_count} orders booked</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Payments (${esc(month)})</div>
+      <div class="val">${fmtMoney(k.payments_month_amount)}</div>
+      <div class="sub">${k.payments_month_count} collections logged</div>
+    </div>
+  `;
+
+  $('liveRepsList').innerHTML = liveData.live.length
+    ? liveData.live
+        .map((r) => {
+          const onDuty = r.today_shift && r.today_shift.status === 'on_duty';
+          const pt = r.latest_point;
+          const mapLink = pt
+            ? `<a href="https://maps.google.com/?q=${pt.lat},${pt.lon}" target="_blank" style="color:var(--blue);font-size:12px">Open Map (${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)})</a>`
+            : `<span class="muted">No GPS fix yet</span>`;
+          return `
+            <div style="padding:10px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px">
+              <div>
+                <strong>${esc(r.name)}</strong> <span class="muted">· ${esc(r.territory || r.phone)}</span><br>
+                ${mapLink} · <span class="muted">${r.visits_today} visits today</span>
+              </div>
+              <span class="badge ${onDuty ? 'badge-green' : 'badge-gray'}">${onDuty ? 'On Duty' : 'Off Duty'}</span>
+            </div>
+          `;
+        })
+        .join('')
+    : '<p class="muted">No active reps found.</p>';
+
+  await loadGpsTrail();
+}
+
+async function loadGpsTrail() {
+  const repId = $('routeRepSelect').value;
+  const date = $('filterDate').value || todayIST();
+  const svg = $('gpsSvg');
+  if (!repId) {
+    svg.innerHTML = '';
+    return;
+  }
+  const data = await api(`/api/tracking/route?repId=${encodeURIComponent(repId)}&date=${encodeURIComponent(date)}`);
+  const pts = data.points || [];
+
+  if (pts.length === 0) {
+    svg.innerHTML = `<text x="320" y="155" text-anchor="middle" fill="#5a6d75" font-size="14">No GPS points recorded for this date</text>`;
+    $('mapLegend').textContent = `No GPS trail for ${date}.`;
+    return;
+  }
+
+  const lats = pts.map((p) => p.lat);
+  const lons = pts.map((p) => p.lon);
+  const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+  const minLon = Math.min(...lons), maxLon = Math.max(...lons);
+  const spanLat = Math.max(0.004, maxLat - minLat);
+  const spanLon = Math.max(0.004, maxLon - minLon);
+
+  const X = (lon) => 45 + ((lon - minLon) / spanLon) * 550;
+  const Y = (lat) => 265 - ((lat - minLat) / spanLat) * 220;
+
+  const poly = pts.map((p) => `${X(p.lon).toFixed(1)},${Y(p.lat).toFixed(1)}`).join(' ');
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+
+  svg.innerHTML = `
+    <g stroke="#d5e3e8" stroke-width="1">
+      <line x1="40" y1="60" x2="600" y2="60" />
+      <line x1="40" y1="155" x2="600" y2="155" />
+      <line x1="40" y1="250" x2="600" y2="250" />
+    </g>
+    ${pts.length > 1 ? `<polyline points="${poly}" fill="none" stroke="#023382" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+    ${pts.map((p) => `<circle cx="${X(p.lon).toFixed(1)}" cy="${Y(p.lat).toFixed(1)}" r="3.5" fill="#023382" />`).join('')}
+    <circle cx="${X(first.lon).toFixed(1)}" cy="${Y(first.lat).toFixed(1)}" r="7" fill="#00ac70" stroke="#fff" stroke-width="2" />
+    <circle cx="${X(last.lon).toFixed(1)}" cy="${Y(last.lat).toFixed(1)}" r="7" fill="#be123c" stroke="#fff" stroke-width="2" />
+  `;
+
+  $('mapLegend').innerHTML = `
+    <span style="color:#00ac70;font-weight:700">● Start:</span> ${fmtTime(first.recorded_at)} &nbsp;|&nbsp;
+    <span style="color:#be123c;font-weight:700">● Latest:</span> ${fmtTime(last.recorded_at)} (${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}) &nbsp;|&nbsp;
+    <strong>${pts.length}</strong> GPS points
+  `;
+}
+
+// ---------------- ROUTE PLANS ----------------
+function addStopRow(name = '', type = 'Pharmacy', addr = '', contact = '') {
+  const row = document.createElement('div');
+  row.className = 'stop-row';
+  row.innerHTML = `
+    <input type="text" class="st-name" placeholder="Outlet / Store Name" value="${esc(name)}" required>
+    <select class="st-type">
+      <option ${type === 'Pharmacy' ? 'selected' : ''}>Pharmacy</option>
+      <option ${type === 'Hospital' ? 'selected' : ''}>Hospital</option>
+      <option ${type === 'Distributor' ? 'selected' : ''}>Distributor</option>
+      <option ${type === 'Clinic' ? 'selected' : ''}>Clinic</option>
+      <option ${type === 'Other' ? 'selected' : ''}>Other</option>
+    </select>
+    <input type="text" class="st-addr" placeholder="Address / Area" value="${esc(addr)}">
+    <input type="text" class="st-contact" placeholder="Contact Person" value="${esc(contact)}">
+    <button type="button" class="btn btn-danger btn-sm" onclick="this.parentElement.remove()">Remove</button>
+  `;
+  $('stopsContainer').appendChild(row);
+}
+
+function initRouteStopBuilder() {
+  if ($('stopsContainer').children.length === 0) {
+    addStopRow();
+  }
+}
+
+$('addStopBtn').addEventListener('click', () => addStopRow());
+
+$('routeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const stops = Array.from($('stopsContainer').querySelectorAll('.stop-row')).map((r) => ({
+    outlet_name: r.querySelector('.st-name').value.trim(),
+    outlet_type: r.querySelector('.st-type').value,
+    address: r.querySelector('.st-addr').value.trim(),
+    contact_person: r.querySelector('.st-contact').value.trim(),
+  })).filter((s) => s.outlet_name);
+
+  if (stops.length === 0) return toast('Add at least one outlet stop.');
+  try {
+    await api('/api/routes', {
+      method: 'POST',
+      body: {
+        rep_id: $('routeRepId').value,
+        route_date: $('routeDate').value,
+        title: $('routeTitle').value.trim(),
+        notes: $('routeNotes').value.trim(),
+        stops,
+      },
+    });
+    toast('Day-wise route assigned successfully!');
+    $('routeTitle').value = '';
+    $('routeNotes').value = '';
+    $('stopsContainer').innerHTML = '';
+    addStopRow();
+    await loadRoutes();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+async function loadRoutes() {
+  const repId = $('filterRep').value;
+  const qs = new URLSearchParams();
+  if (repId) qs.set('repId', repId);
+  const data = await api(`/api/routes?${qs.toString()}`);
+
+  $('routesList').innerHTML = data.routes.length
+    ? data.routes
+        .map((r) => `
+          <div style="border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px">
+              <div>
+                <strong style="color:var(--ink);font-size:15px">${esc(r.title)}</strong>
+                <span class="muted"> · ${esc(r.rep_name)} · ${esc(r.route_date)}</span>
+              </div>
+              <span class="badge ${r.status === 'completed' ? 'badge-green' : r.status === 'in_progress' ? 'badge-blue' : 'badge-amber'}">${esc(r.status.replace('_', ' '))}</span>
+            </div>
+            ${r.notes ? `<p class="muted" style="margin:0 0 8px">${esc(r.notes)}</p>` : ''}
+            <div style="display:grid;gap:6px">
+              ${r.stops.map((s) => `
+                <div style="background:var(--wash);padding:8px 10px;border-radius:8px;display:flex;justify-content:space-between;align-items:center">
+                  <div>
+                    <strong>#${s.seq} ${esc(s.outlet_name)}</strong> <span class="badge badge-gray">${esc(s.outlet_type)}</span>
+                    <span class="muted">${s.address ? ' · ' + esc(s.address) : ''}${s.contact_person ? ' · Contact: ' + esc(s.contact_person) : ''}</span>
+                  </div>
+                  <span class="badge ${s.status === 'visited' ? 'badge-green' : s.status === 'skipped' ? 'badge-red' : 'badge-amber'}">${esc(s.status)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `)
+        .join('')
+    : '<p class="muted">No route plans found.</p>';
+}
+
+// ---------------- ATTENDANCE ----------------
+async function loadAttendance() {
+  const qs = new URLSearchParams();
+  if ($('filterDate').value) qs.set('date', $('filterDate').value);
+  if ($('filterRep').value) qs.set('repId', $('filterRep').value);
+
+  const data = await api(`/api/attendance?${qs.toString()}`);
+  $('attendanceBody').innerHTML = data.attendance.length
+    ? data.attendance
+        .map((a) => {
+          const loc = a.check_in_lat != null
+            ? `<a href="https://maps.google.com/?q=${a.check_in_lat},${a.check_in_lon}" target="_blank" style="color:var(--blue)">${a.check_in_lat.toFixed(4)}, ${a.check_in_lon.toFixed(4)}</a>`
+            : '<span class="muted">No GPS</span>';
+          const selfie = a.selfie_url
+            ? `<img src="${esc(a.selfie_url)}" class="thumb" onclick="showPhoto('${esc(a.selfie_url)}','${esc(a.rep_name)} Check-in Selfie')">`
+            : '<span class="muted">No selfie</span>';
+          return `
+            <tr>
+              <td><strong>${esc(a.rep_name)}</strong><br><span class="muted">${esc(a.rep_territory || '')}</span></td>
+              <td>${esc(a.work_date)}</td>
+              <td>${fmtTime(a.check_in_at)}</td>
+              <td>${fmtTime(a.check_out_at)}</td>
+              <td>${loc}</td>
+              <td>${selfie}</td>
+              <td><span class="badge ${a.status === 'on_duty' ? 'badge-green' : 'badge-blue'}">${esc(a.status.replace('_', ' '))}</span></td>
+            </tr>
+          `;
+        })
+        .join('')
+    : '<tr><td colspan="7" class="muted">No attendance records for this filter.</td></tr>';
+}
+
+// ---------------- VISITS ----------------
+async function loadVisits() {
+  const qs = new URLSearchParams();
+  if ($('filterRep').value) qs.set('repId', $('filterRep').value);
+  const data = await api(`/api/visits?${qs.toString()}`);
+
+  $('visitsBody').innerHTML = data.visits.length
+    ? data.visits
+        .map((v) => {
+          const gps = v.lat != null
+            ? `<a href="https://maps.google.com/?q=${v.lat},${v.lon}" target="_blank" style="color:var(--blue)">Map</a>`
+            : '<span class="muted">—</span>';
+          const photo = v.photo_url
+            ? `<img src="${esc(v.photo_url)}" class="thumb" onclick="showPhoto('${esc(v.photo_url)}','${esc(v.company_name)} Photo')">`
+            : '<span class="muted">No photo</span>';
+          return `
+            <tr>
+              <td>${fmtTime(v.visited_at)}</td>
+              <td><strong>${esc(v.rep_name)}</strong></td>
+              <td><strong>${esc(v.company_name)}</strong><br><span class="badge badge-gray">${esc(v.category)}</span></td>
+              <td>${esc(v.person_met)}<br><span class="muted">${esc(v.person_phone || '')}</span></td>
+              <td>${esc(v.notes || '—')}${v.next_visit_date ? `<br><span class="muted">Next: ${esc(v.next_visit_date)}</span>` : ''}</td>
+              <td>${gps}</td>
+              <td>${photo}</td>
+            </tr>
+          `;
+        })
+        .join('')
+    : '<tr><td colspan="7" class="muted">No visits logged yet.</td></tr>';
+}
+
+// ---------------- ORDERS & PAYMENTS ----------------
+window.openInvoiceModal = (id, status, inv, billed) => {
+  openModal(`
+    <h3 style="margin-top:0;color:var(--ink)">Update Order / Invoice</h3>
+    <form id="invForm">
+      <div class="field">
+        <label>Status</label>
+        <select id="mStatus">
+          <option value="pending" ${status === 'pending' ? 'selected' : ''}>Pending</option>
+          <option value="approved" ${status === 'approved' ? 'selected' : ''}>Approved</option>
+          <option value="invoiced" ${status === 'invoiced' ? 'selected' : ''}>Invoiced</option>
+          <option value="cancelled" ${status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Invoice Reference (e.g. Marg Invoice #)</label>
+        <input id="mInv" type="text" value="${esc(inv || '')}" placeholder="MARG-2026-...">
+      </div>
+      <div class="field">
+        <label>Billed Amount (₹)</label>
+        <input id="mBilled" type="number" step="0.01" value="${esc(billed || 0)}">
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  `);
+  $('invForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/api/orders/${id}`, {
+        method: 'PATCH',
+        body: {
+          status: $('mStatus').value,
+          invoice_ref: $('mInv').value.trim(),
+          billed_amount: Number($('mBilled').value || 0),
+        },
+      });
+      closeModal();
+      toast('Order updated!');
+      await loadOrdersAndPayments();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+};
+
+async function loadOrdersAndPayments() {
+  const qs = new URLSearchParams();
+  if ($('filterMonth').value) qs.set('month', $('filterMonth').value);
+  if ($('filterRep').value) qs.set('repId', $('filterRep').value);
+
+  const [ordersData, paymentsData] = await Promise.all([
+    api(`/api/orders?${qs.toString()}`),
+    api(`/api/payments${$('filterRep').value ? '?repId=' + encodeURIComponent($('filterRep').value) : ''}`),
+  ]);
+
+  $('ordersBody').innerHTML = ordersData.orders.length
+    ? ordersData.orders
+        .map((o) => `
+          <tr>
+            <td>${fmtTime(o.created_at)}</td>
+            <td><strong>${esc(o.rep_name)}</strong></td>
+            <td>${esc(o.company_name)}</td>
+            <td>${esc(o.sku)}<br><span class="muted">${o.qty} × ${fmtMoney(o.unit_price)}</span></td>
+            <td><strong>${fmtMoney(o.total_amount)}</strong></td>
+            <td>${o.invoice_ref ? `${esc(o.invoice_ref)}<br><span class="muted">${fmtMoney(o.billed_amount)}</span>` : '<span class="muted">—</span>'}</td>
+            <td><span class="badge ${o.status === 'invoiced' || o.status === 'approved' ? 'badge-green' : o.status === 'cancelled' ? 'badge-red' : 'badge-amber'}">${esc(o.status)}</span></td>
+            <td><button class="btn btn-sm" onclick="openInvoiceModal('${esc(o.id)}','${esc(o.status)}','${esc(o.invoice_ref)}','${esc(o.billed_amount)}')">Update</button></td>
+          </tr>
+        `)
+        .join('')
+    : '<tr><td colspan="8" class="muted">No orders found.</td></tr>';
+
+  $('paymentsBody').innerHTML = paymentsData.payments.length
+    ? paymentsData.payments
+        .map((p) => `
+          <tr>
+            <td>${fmtTime(p.collected_at)}</td>
+            <td><strong>${esc(p.rep_name)}</strong></td>
+            <td>${esc(p.company_name)}</td>
+            <td><strong style="color:var(--green)">${fmtMoney(p.amount)}</strong></td>
+            <td><span class="badge badge-blue">${esc(p.mode.toUpperCase())}</span></td>
+            <td>${esc(p.reference_no || '—')}</td>
+            <td>${p.proof_url ? `<img src="${esc(p.proof_url)}" class="thumb" onclick="showPhoto('${esc(p.proof_url)}','Payment Proof')">` : '<span class="muted">—</span>'}</td>
+          </tr>
+        `)
+        .join('')
+    : '<tr><td colspan="7" class="muted">No payments logged yet.</td></tr>';
+}
+
+// ---------------- TARGETS ----------------
+$('targetForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/targets', {
+      method: 'POST',
+      body: {
+        rep_id: $('targetRepId').value,
+        target_month: $('targetMonth').value,
+        target_amount: Number($('targetAmount').value),
+      },
+    });
+    toast('Monthly target saved!');
+    await loadTargets();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+async function loadTargets() {
+  const month = $('filterMonth').value || monthIST();
+  const data = await api(`/api/targets?month=${encodeURIComponent(month)}`);
+
+  $('targetsList').innerHTML = data.targets.length
+    ? data.targets
+        .map((t) => `
+          <div style="border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+              <div>
+                <strong style="font-size:15px;color:var(--ink)">${esc(t.rep_name)}</strong>
+                <span class="muted"> · ${esc(t.territory || t.rep_phone)} · ${esc(t.target_month)}</span>
+              </div>
+              <div>
+                <span class="badge badge-blue">${t.completion_pct}% Achieved</span>
+                <span class="badge badge-gray">${t.orders_count} Orders</span>
+              </div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" style="width:${t.completion_pct}%"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:13px;margin-top:6px;flex-wrap:wrap;gap:8px">
+              <span>Monthly Target: <strong>${fmtMoney(t.target_amount)}</strong></span>
+              <span style="color:var(--green)">Completed: <strong>${fmtMoney(t.achieved_amount)}</strong></span>
+              <span style="color:var(--amber)">Remaining Target: <strong>${fmtMoney(t.remaining_amount)}</strong></span>
+            </div>
+          </div>
+        `)
+        .join('')
+    : '<p class="muted">No reps available.</p>';
+}
+
+// ---------------- TEAM / USERS ----------------
+$('userForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/users', {
+      method: 'POST',
+      body: {
+        name: $('uName').value.trim(),
+        phone: $('uPhone').value.trim(),
+        territory: $('uTerritory').value.trim(),
+        password: $('uPassword').value,
+        role: 'rep',
+      },
+    });
+    toast('Field rep created!');
+    $('userForm').reset();
+    await loadReps();
+    await loadUsers();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+window.toggleUserActive = async (id, nextActive) => {
+  try {
+    await api(`/api/users/${id}`, { method: 'PATCH', body: { active: nextActive } });
+    toast('User status updated');
+    await loadReps();
+    await loadUsers();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+async function loadUsers() {
+  const data = await api('/api/users');
+  $('usersBody').innerHTML = data.users
+    .map((u) => `
+      <tr>
+        <td><strong>${esc(u.name)}</strong></td>
+        <td>${esc(u.phone)}</td>
+        <td>${esc(u.email || '—')}</td>
+        <td><span class="badge ${u.role === 'admin' ? 'badge-blue' : 'badge-gray'}">${esc(u.role)}</span></td>
+        <td>${esc(u.territory || '—')}</td>
+        <td><span class="badge ${u.active ? 'badge-green' : 'badge-red'}">${u.active ? 'Active' : 'Inactive'}</span></td>
+        <td>
+          ${u.role === 'rep' ? `<button class="btn btn-sm" onclick="toggleUserActive('${esc(u.id)}', ${!u.active})">${u.active ? 'Disable' : 'Enable'}</button>` : '<span class="muted">Protected</span>'}
+        </td>
+      </tr>
+    `)
+    .join('');
+}
+
+// ---------------- REMOTE LIVE SUPPORT (USER-ACCEPTED WEBRTC) ----------------
+let supportSocket = null;
+let activeSupportSessionId = null;
+let supportPc = null;
+
+function initSupportSocket() {
+  if (typeof io === 'undefined' || supportSocket || !state.token) return;
+  supportSocket = io({ auth: { token: state.token } });
+
+  supportSocket.on('device:status', () => {
+    if (state.tab === 'support') loadSupport();
+  });
+
+  supportSocket.on('support:response', ({ session_id, action }) => {
+    if (session_id !== activeSupportSessionId) return;
+    if (action === 'reject') {
+      $('supportStatus').textContent = 'Support request was rejected by the device user.';
+      cleanupSupportPeer();
+      if (state.tab === 'support') loadSupport();
+    } else if (action === 'accept') {
+      $('supportStatus').textContent = 'User accepted! Establishing encrypted WebRTC stream...';
+      supportSocket.emit('support:join', { session_id });
+    }
+  });
+
+  supportSocket.on('webrtc:offer', async ({ session_id, sdp }) => {
+    if (session_id !== activeSupportSessionId) return;
+    try {
+      cleanupPeerOnly();
+      supportPc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      supportPc.ontrack = (ev) => {
+        const video = $('supportVideo');
+        if (ev.streams && ev.streams[0]) {
+          video.srcObject = ev.streams[0];
+        } else {
+          if (!video.srcObject) video.srcObject = new MediaStream();
+          video.srcObject.addTrack(ev.track);
+        }
+        $('supportStatus').textContent = 'Live encrypted support stream active (No recording).';
+        $('endSupportBtn').classList.remove('hidden');
+      };
+      supportPc.onicecandidate = (ev) => {
+        if (ev.candidate && supportSocket) {
+          supportSocket.emit('webrtc:ice', { session_id, candidate: ev.candidate });
+        }
+      };
+      await supportPc.setRemoteDescription(new RTCSessionDescription(sdp));
+      const answer = await supportPc.createAnswer();
+      await supportPc.setLocalDescription(answer);
+      supportSocket.emit('webrtc:answer', { session_id, sdp: answer });
+    } catch (err) {
+      $('supportStatus').textContent = 'WebRTC error: ' + err.message;
+    }
+  });
+
+  supportSocket.on('webrtc:ice', async ({ session_id, candidate }) => {
+    if (session_id !== activeSupportSessionId || !supportPc) return;
+    try {
+      await supportPc.addIceCandidate(new RTCIceCandidate(candidate));
+    } catch {}
+  });
+
+  supportSocket.on('support:ended', ({ session_id, reason }) => {
+    if (session_id === activeSupportSessionId) {
+      $('supportStatus').textContent = `Session ended (${reason || 'closed'}).`;
+      cleanupSupportPeer();
+    }
+    if (state.tab === 'support') loadSupport();
+  });
+}
+
+function cleanupPeerOnly() {
+  if (supportPc) {
+    supportPc.close();
+    supportPc = null;
+  }
+  const v = $('supportVideo');
+  if (v && v.srcObject) {
+    v.srcObject.getTracks().forEach((t) => t.stop());
+    v.srcObject = null;
+  }
+}
+
+function cleanupSupportPeer() {
+  cleanupPeerOnly();
+  activeSupportSessionId = null;
+  $('endSupportBtn').classList.add('hidden');
+}
+
+window.requestSupport = async (deviceId, mediaType) => {
+  try {
+    const data = await api('/api/support/request', {
+      method: 'POST',
+      body: { device_id: deviceId, media_type: mediaType },
+    });
+    activeSupportSessionId = data.session.id;
+    $('supportStatus').textContent = 'Incoming support request sent. Waiting for user to tap Accept on phone...';
+    $('endSupportBtn').classList.remove('hidden');
+    if (supportSocket) supportSocket.emit('support:join', { session_id: activeSupportSessionId });
+    toast('Support request sent to device!');
+    await loadSupport();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+$('endSupportBtn').addEventListener('click', async () => {
+  if (!activeSupportSessionId) return;
+  try {
+    await api(`/api/support/${activeSupportSessionId}/end`, {
+      method: 'POST',
+      body: { reason: 'Ended by admin' },
+    });
+    cleanupSupportPeer();
+    $('supportStatus').textContent = 'Support session terminated.';
+    await loadSupport();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+async function loadSupport() {
+  const [devData, sessData] = await Promise.all([
+    api('/api/devices'),
+    api('/api/support/sessions'),
+  ]);
+
+  $('devicesBody').innerHTML = devData.devices.length
+    ? devData.devices
+        .map((d) => `
+          <tr>
+            <td><strong>${esc(d.rep_name)}</strong><br><span class="muted">${esc(d.device_name)} · ${esc(d.platform)} ${esc(d.os_version || '')}</span></td>
+            <td><span class="badge ${d.online ? 'badge-green' : 'badge-gray'}">${d.online ? 'Online' : 'Offline'}</span></td>
+            <td>${fmtTime(d.last_seen_at)}</td>
+            <td style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" ${d.online ? '' : 'disabled'} onclick="requestSupport('${esc(d.id)}','both')">Video + Audio</button>
+              <button class="btn btn-sm" ${d.online ? '' : 'disabled'} onclick="requestSupport('${esc(d.id)}','audio')">Audio Only</button>
+            </td>
+          </tr>
+        `)
+        .join('')
+    : '<tr><td colspan="4" class="muted">No Android devices registered yet. Sign into the app to register a device.</td></tr>';
+
+  $('supportLogBody').innerHTML = sessData.sessions.length
+    ? sessData.sessions
+        .map((s) => `
+          <tr>
+            <td>${fmtTime(s.created_at)}</td>
+            <td><strong>${esc(s.rep_name)}</strong><br><span class="muted">${esc(s.device_name)}</span></td>
+            <td>${esc(s.admin_name)}</td>
+            <td><span class="badge badge-blue">${esc(s.media_type)}</span></td>
+            <td><span class="badge ${s.status === 'active' ? 'badge-green' : s.status === 'rejected' ? 'badge-red' : 'badge-gray'}">${esc(s.status)}</span></td>
+            <td class="muted">${esc(s.end_reason || (s.ended_at ? 'Completed' : '—'))}</td>
+          </tr>
+        `)
+        .join('')
+    : '<tr><td colspan="6" class="muted">No support sessions recorded yet.</td></tr>';
+}
+
+// Auto-login if token exists
+(async function boot() {
+  if (!state.token) return;
+  try {
+    const me = await api('/api/auth/me');
+    if (me.user.role === 'admin') {
+      state.user = me.user;
+      await enterApp();
+    } else {
+      logout();
+    }
+  } catch {
+    logout();
+  }
+})();

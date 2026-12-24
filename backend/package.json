@@ -1,0 +1,23 @@
+{
+  "name": "imhotep-field-backend",
+  "version": "1.0.0",
+  "description": "Imhotep Field Management Node.js API & Admin Dashboard",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node tests/api.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "socket.io": "^4.8.4",
+    "sql.js": "^1.12.0",
+    "uuid": "^11.0.5"
+  }
+}

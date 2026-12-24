@@ -1,0 +1,9 @@
+node_modules/
+backend/node_modules/
+backend/data/*.sqlite
+backend/uploads/selfies/*
+backend/uploads/visits/*
+backend/uploads/payments/*
+android-app/build/
+*.keystore
+.env

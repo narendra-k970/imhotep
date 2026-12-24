@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: imhotep-field-platform
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: IMHOTEP_JWT_SECRET
+        generateValue: true
+      - key: IMHOTEP_ADMIN_PASSWORD
+        value: Admin@123456
