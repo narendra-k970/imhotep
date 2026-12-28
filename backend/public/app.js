@@ -272,9 +272,13 @@ async function loadGpsTrail() {
 
   if (plans.length > 0) {
     const visitedCnt = allStops.filter((s) => s.status === 'visited').length;
+    const beatGmaps = buildBeatGoogleMapsUrl(allStops);
     $('beatCoverage').innerHTML = `
-      <div style="font-size:12.5px;margin-bottom:6px">
-        <strong>Beat Plan Coverage (${esc(date)}):</strong> ${visitedCnt} / ${allStops.length} stores visited
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+        <div style="font-size:12.5px">
+          <strong>Beat Plan Coverage (${esc(date)}):</strong> ${visitedCnt} / ${allStops.length} stores visited
+        </div>
+        ${beatGmaps ? `<a href="${esc(beatGmaps)}" target="_blank" class="btn btn-sm" style="text-decoration:none">Open Beat Route in Google Maps</a>` : ''}
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">
         ${allStops.map((s) => `<span class="badge ${s.status === 'visited' ? 'badge-green' : 'badge-amber'}">#${s.seq} ${esc(s.outlet_name)} (${esc(s.status)})</span>`).join('')}
@@ -358,11 +362,51 @@ async function loadGpsTrail() {
 
   leafletMap.fitBounds(boundsPts, { padding: [30, 30], maxZoom: 16 });
 
+  const gmapsUrl = buildGoogleMapsRouteUrl(pts);
+
   $('mapLegend').innerHTML = `
-    <span style="color:#00ac70;font-weight:700">● Start:</span> ${fmtTime(first.recorded_at)} &nbsp;|&nbsp;
-    <span style="color:#be123c;font-weight:700">● Latest:</span> ${fmtTime(last.recorded_at)} (${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}) &nbsp;|&nbsp;
-    <strong>${pts.length}</strong> GPS points
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <div>
+        <span style="color:#00ac70;font-weight:700">● Start:</span> ${fmtTime(first.recorded_at)} &nbsp;|&nbsp;
+        <span style="color:#be123c;font-weight:700">● Latest:</span> ${fmtTime(last.recorded_at)} (${last.lat.toFixed(4)}, ${last.lon.toFixed(4)}) &nbsp;|&nbsp;
+        <strong>${pts.length}</strong> GPS points
+      </div>
+      <a href="${esc(gmapsUrl)}" target="_blank" class="btn btn-sm" style="text-decoration:none">Open Full Route in Google Maps</a>
+    </div>
   `;
+}
+
+function buildGoogleMapsRouteUrl(pts) {
+  if (!pts || pts.length === 0) return 'https://maps.google.com';
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (pts.length === 1) {
+    return `https://www.google.com/maps/search/?api=1&query=${first.lat},${first.lon}`;
+  }
+  const mid = pts.slice(1, -1);
+  const maxWp = 8;
+  const step = mid.length > maxWp ? Math.ceil(mid.length / maxWp) : 1;
+  const waypoints = [];
+  for (let i = 0; i < mid.length && waypoints.length < maxWp; i += step) {
+    waypoints.push(`${mid[i].lat},${mid[i].lon}`);
+  }
+  let url = `https://www.google.com/maps/dir/?api=1&origin=${first.lat},${first.lon}&destination=${last.lat},${last.lon}&travelmode=driving`;
+  if (waypoints.length > 0) {
+    url += `&waypoints=${encodeURIComponent(waypoints.join('|'))}`;
+  }
+  return url;
+}
+
+function buildBeatGoogleMapsUrl(stops) {
+  if (!stops || stops.length === 0) return '';
+  const q = (s) => (s.lat != null && s.lon != null) ? `${s.lat},${s.lon}` : `${s.outlet_name} ${s.address || ''}`.trim();
+  const dest = encodeURIComponent(q(stops[stops.length - 1]));
+  let url = `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`;
+  if (stops.length > 1) {
+    const wps = stops.slice(0, -1).slice(0, 8).map(q).join('|');
+    url += `&waypoints=${encodeURIComponent(wps)}`;
+  }
+  return url;
 }
 
 // ---------------- ROUTE PLANS ----------------
