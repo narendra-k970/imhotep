@@ -80,6 +80,8 @@ async function initDb() {
       title TEXT NOT NULL,
       notes TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'assigned' CHECK(status IN ('assigned','in_progress','completed')),
+      started_at INTEGER,
+      ended_at INTEGER,
       created_by TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (rep_id) REFERENCES users(id)
@@ -121,6 +123,7 @@ async function initDb() {
       id TEXT PRIMARY KEY,
       rep_id TEXT NOT NULL,
       attendance_id TEXT,
+      route_plan_id TEXT,
       lat REAL NOT NULL,
       lon REAL NOT NULL,
       accuracy REAL DEFAULT 0,
@@ -223,35 +226,21 @@ async function initDb() {
     );
   `);
 
+  const safeAlter = (sql) => { try { db.run(sql); } catch {} };
+  safeAlter('ALTER TABLE route_plans ADD COLUMN started_at INTEGER');
+  safeAlter('ALTER TABLE route_plans ADD COLUMN ended_at INTEGER');
+  safeAlter('ALTER TABLE gps_points ADD COLUMN route_plan_id TEXT');
+
   const existingAdmin = queryOne("SELECT id FROM users WHERE role='admin' LIMIT 1");
   if (!existingAdmin) {
     const now = Date.now();
     const adminPass = process.env.IMHOTEP_ADMIN_PASSWORD || 'Admin@123456';
-    const repPass = 'Rep@123456';
-
     const adminId = uuidv4();
-    const aslamId = uuidv4();
-    const prafulId = uuidv4();
 
     db.run(
       'INSERT INTO users (id, name, phone, email, password_hash, role, territory, active, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
       [adminId, 'Imhotep Office Admin', '9999999999', 'admin@imhotep.in', bcrypt.hashSync(adminPass, 10), 'admin', 'HQ', 1, now]
     );
-    db.run(
-      'INSERT INTO users (id, name, phone, email, password_hash, role, territory, active, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-      [aslamId, 'Aslam Khan', '9876543210', 'aslam@imhotep.in', bcrypt.hashSync(repPass, 10), 'rep', 'South Delhi & Okhla', 1, now]
-    );
-    db.run(
-      'INSERT INTO users (id, name, phone, email, password_hash, role, territory, active, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-      [prafulId, 'Praful Sharma', '9876543211', 'praful@imhotep.in', bcrypt.hashSync(repPass, 10), 'rep', 'Noida & Ghaziabad', 1, now]
-    );
-
-    const month = currentMonthIST();
-    const today = todayIST();
-
-    // Seed monthly targets
-    db.run('INSERT INTO targets VALUES (?,?,?,?,?,?)', [uuidv4(), aslamId, month, 150000, now, now]);
-    db.run('INSERT INTO targets VALUES (?,?,?,?,?,?)', [uuidv4(), prafulId, month, 120000, now, now]);
   }
 
   saveDb();

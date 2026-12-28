@@ -480,6 +480,61 @@ window.deleteRoute = async (id, title) => {
   }
 };
 
+window.viewBeatMap = async (routeId) => {
+  try {
+    const data = await api(`/api/tracking/route?routePlanId=${encodeURIComponent(routeId)}`);
+    const r = data.route;
+    const pts = data.points || [];
+    const stops = r.stops || [];
+    const visitedCnt = stops.filter((s) => s.status === 'visited').length;
+    const beatUrl = buildBeatGoogleMapsUrl(stops);
+    const actualUrl = pts.length > 0 ? buildGoogleMapsRouteUrl(pts) : '';
+
+    openModal(`
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+        <div>
+          <strong style="color:var(--ink);font-size:16px">${esc(r.title)}</strong>
+          <div class="muted">${esc(r.rep_name)} · ${esc(r.route_date)} · ${visitedCnt}/${stops.length} stops visited · ${pts.length} GPS pts</div>
+        </div>
+        <button class="btn btn-sm" onclick="closeModal()">Close</button>
+      </div>
+      <div id="beatCompareMap" style="width:100%;height:320px;border-radius:10px;border:1px solid var(--line);background:#e7f1f4;margin-bottom:10px"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        ${beatUrl ? `<a href="${esc(beatUrl)}" target="_blank" class="btn btn-sm" style="text-decoration:none">Assigned Beat in Google Maps</a>` : ''}
+        ${actualUrl ? `<a href="${esc(actualUrl)}" target="_blank" class="btn btn-primary btn-sm" style="text-decoration:none">Actual GPS Trail in Google Maps</a>` : '<span class="muted">No GPS points recorded for this beat yet.</span>'}
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        ${stops.map((s) => `<span class="badge ${s.status === 'visited' ? 'badge-green' : 'badge-amber'}">#${s.seq} ${esc(s.outlet_name)} (${esc(s.status)})</span>`).join('')}
+      </div>
+    `);
+
+    if (typeof L !== 'undefined') {
+      setTimeout(() => {
+        const m = L.map('beatCompareMap').setView([28.6139, 77.2090], 12);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(m);
+        const bounds = [];
+        stops.forEach((s) => {
+          if (s.lat != null && s.lon != null) {
+            bounds.push([s.lat, s.lon]);
+            L.circleMarker([s.lat, s.lon], { radius: 8, color: '#fff', weight: 2, fillColor: s.status === 'visited' ? '#00ac70' : '#b45309', fillOpacity: 1 })
+              .bindPopup(`<strong>#${s.seq} ${esc(s.outlet_name)}</strong><br>${esc(s.status)}`).addTo(m);
+          }
+        });
+        if (pts.length > 0) {
+          const latlngs = pts.map((p) => [p.lat, p.lon]);
+          latlngs.forEach((ll) => bounds.push(ll));
+          if (latlngs.length > 1) L.polyline(latlngs, { color: '#023382', weight: 4 }).addTo(m);
+          L.circleMarker(latlngs[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#00ac70', fillOpacity: 1 }).bindPopup('Beat Start').addTo(m);
+          L.circleMarker(latlngs[latlngs.length - 1], { radius: 7, color: '#fff', weight: 2, fillColor: '#be123c', fillOpacity: 1 }).bindPopup('Beat End / Latest').addTo(m);
+        }
+        if (bounds.length > 0) m.fitBounds(bounds, { padding: [25, 25], maxZoom: 16 });
+      }, 60);
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
 async function loadRoutes() {
   const repId = $('filterRep').value;
   const qs = new URLSearchParams();
@@ -490,16 +545,17 @@ async function loadRoutes() {
     ? data.routes
         .map((r) => `
           <div style="border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap">
               <div>
                 <strong style="color:var(--ink);font-size:15px">${esc(r.title)}</strong>
                 <span class="muted"> · ${esc(r.rep_name)} · ${esc(r.route_date)}</span>
+                ${r.started_at ? `<div class="muted">Beat Started: ${fmtTime(r.started_at)}${r.ended_at ? ' · Ended: ' + fmtTime(r.ended_at) : ''}</div>` : ''}
               </div>
-              <div style="display:flex;align-items:center;gap:8px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <span class="badge ${r.status === 'completed' ? 'badge-green' : r.status === 'in_progress' ? 'badge-blue' : 'badge-amber'}">${esc(r.status.replace('_', ' '))}</span>
+                <button class="btn btn-primary btn-sm" onclick="viewBeatMap('${esc(r.id)}')">View Beat Map &amp; Compare</button>
                 <button class="btn btn-danger btn-sm" onclick="deleteRoute('${esc(r.id)}','${esc(r.title)}')">Delete</button>
               </div>
-            </div>
             </div>
             ${r.notes ? `<p class="muted" style="margin:0 0 8px">${esc(r.notes)}</p>` : ''}
             <div style="display:grid;gap:6px">

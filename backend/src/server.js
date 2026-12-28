@@ -200,8 +200,8 @@ function createApp(ioRef = null) {
     const planId = uuidv4();
     const now = Date.now();
     run(
-      'INSERT INTO route_plans (id, rep_id, route_date, title, notes, status, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)',
-      [planId, rep_id, String(route_date), String(title).trim(), String(notes || '').trim(), 'assigned', req.user.id, now],
+      'INSERT INTO route_plans (id, rep_id, route_date, title, notes, status, started_at, ended_at, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      [planId, rep_id, String(route_date), String(title).trim(), String(notes || '').trim(), 'assigned', null, null, req.user.id, now],
       false
     );
 
@@ -264,6 +264,42 @@ function createApp(ioRef = null) {
     res.json({ ok: true });
   });
 
+  app.post('/api/routes/:id/start', requireAuth, (req, res) => {
+    const plan = queryOne('SELECT * FROM route_plans WHERE id = ?', [req.params.id]);
+    if (!plan) return res.status(404).json({ error: 'Route plan not found' });
+    if (req.user.role !== 'admin' && plan.rep_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const now = Date.now();
+    // End any other in_progress route for this rep so the previous route remains cleanly saved
+    run(
+      "UPDATE route_plans SET status = 'completed', ended_at = COALESCE(ended_at, ?) WHERE rep_id = ? AND id != ? AND status = 'in_progress'",
+      [now, plan.rep_id, plan.id],
+      false
+    );
+    run(
+      "UPDATE route_plans SET status = 'in_progress', started_at = COALESCE(started_at, ?) WHERE id = ?",
+      [now, plan.id]
+    );
+    const updated = attachStops(queryAll('SELECT * FROM route_plans WHERE id = ?', [plan.id]))[0];
+    res.json({ route: updated });
+  });
+
+  app.post('/api/routes/:id/end', requireAuth, (req, res) => {
+    const plan = queryOne('SELECT * FROM route_plans WHERE id = ?', [req.params.id]);
+    if (!plan) return res.status(404).json({ error: 'Route plan not found' });
+    if (req.user.role !== 'admin' && plan.rep_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const now = Date.now();
+    run(
+      "UPDATE route_plans SET status = 'completed', ended_at = ? WHERE id = ?",
+      [now, plan.id]
+    );
+    const updated = attachStops(queryAll('SELECT * FROM route_plans WHERE id = ?', [plan.id]))[0];
+    res.json({ route: updated });
+  });
+
   // ---------------- ATTENDANCE (LOCATION + SELFIE) ----------------
   app.post('/api/attendance/check-in', requireAuth, uploadSelfie.single('selfie'), (req, res) => {
     const { lat, lon, accuracy, notes = '', work_date } = req.body || {};
@@ -292,8 +328,8 @@ function createApp(ioRef = null) {
 
     if (numLat !== null && numLon !== null) {
       run(
-        'INSERT INTO gps_points (id, rep_id, attendance_id, lat, lon, accuracy, speed, recorded_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-        [uuidv4(), req.user.id, id, numLat, numLon, numAcc || 0, 0, now, now]
+        'INSERT INTO gps_points (id, rep_id, attendance_id, route_plan_id, lat, lon, accuracy, speed, recorded_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [uuidv4(), req.user.id, id, null, numLat, numLon, numAcc || 0, 0, now, now]
       );
     }
 
@@ -353,6 +389,10 @@ function createApp(ioRef = null) {
       "SELECT id FROM attendance WHERE rep_id = ? AND status = 'on_duty' ORDER BY check_in_at DESC LIMIT 1",
       [req.user.id]
     );
+    const activeBeat = queryOne(
+      "SELECT id FROM route_plans WHERE rep_id = ? AND status = 'in_progress' ORDER BY started_at DESC LIMIT 1",
+      [req.user.id]
+    );
     const now = Date.now();
     let accepted = 0;
 
@@ -363,11 +403,12 @@ function createApp(ioRef = null) {
         continue;
       }
       run(
-        'INSERT INTO gps_points (id, rep_id, attendance_id, lat, lon, accuracy, speed, recorded_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO gps_points (id, rep_id, attendance_id, route_plan_id, lat, lon, accuracy, speed, recorded_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
         [
           uuidv4(),
           req.user.id,
           pt.attendance_id || (activeShift ? activeShift.id : null),
+          pt.route_plan_id || (activeBeat ? activeBeat.id : null),
           lat,
           lon,
           Number(pt.accuracy || 0),
@@ -379,6 +420,8 @@ function createApp(ioRef = null) {
       );
       accepted++;
     }
+    // Retain 30 days (1 month) of GPS history
+    run('DELETE FROM gps_points WHERE recorded_at < ?', [now - 30 * 86400000], false);
     saveDb();
     res.status(201).json({ accepted });
   });
@@ -410,6 +453,27 @@ function createApp(ioRef = null) {
   });
 
   app.get('/api/tracking/route', requireAuth, (req, res) => {
+    const routePlanId = req.query.routePlanId ? String(req.query.routePlanId) : '';
+    if (routePlanId) {
+      const plan = queryOne('SELECT rp.*, u.name AS rep_name FROM route_plans rp JOIN users u ON u.id = rp.rep_id WHERE rp.id = ?', [routePlanId]);
+      if (!plan) return res.status(404).json({ error: 'Route plan not found' });
+      if (req.user.role !== 'admin' && plan.rep_id !== req.user.id) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const stops = queryAll('SELECT * FROM route_stops WHERE route_plan_id = ? ORDER BY seq ASC', [plan.id]);
+      let points = queryAll(
+        'SELECT lat, lon, accuracy, speed, recorded_at FROM gps_points WHERE route_plan_id = ? ORDER BY recorded_at ASC LIMIT 5000',
+        [plan.id]
+      );
+      if (points.length === 0 && plan.started_at) {
+        points = queryAll(
+          'SELECT lat, lon, accuracy, speed, recorded_at FROM gps_points WHERE rep_id = ? AND recorded_at >= ? AND recorded_at <= ? ORDER BY recorded_at ASC LIMIT 5000',
+          [plan.rep_id, plan.started_at, plan.ended_at || Date.now()]
+        );
+      }
+      return res.json({ route: { ...plan, stops }, points });
+    }
+
     const repId = req.user.role === 'admin' ? String(req.query.repId || '') : req.user.id;
     const date = req.query.date ? String(req.query.date) : todayIST();
     if (!repId) return res.status(400).json({ error: 'repId is required' });

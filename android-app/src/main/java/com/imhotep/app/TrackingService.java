@@ -92,16 +92,35 @@ public final class TrackingService extends Service implements LocationListener {
         sendPoint(loc);
     }
 
+    static void sendNow(android.content.Context ctx) {
+        if (lastLocation == null) return;
+        long now = System.currentTimeMillis();
+        try {
+            String beatId = ApiClient.prefs(ctx).getString("active_route_plan_id", "");
+            JSONObject pt = new JSONObject()
+                .put("lat", lastLocation.getLatitude())
+                .put("lon", lastLocation.getLongitude())
+                .put("accuracy", lastLocation.getAccuracy())
+                .put("speed", lastLocation.getSpeed())
+                .put("recorded_at", now);
+            if (!beatId.isEmpty()) pt.put("route_plan_id", beatId);
+            JSONObject body = new JSONObject().put("points", new JSONArray().put(pt));
+            ApiClient.request(ctx, "POST", "/api/tracking/points", body, (ok, data, err) -> {});
+        } catch (Throwable ignored) {}
+    }
+
     private void sendPoint(Location loc) {
         long now = System.currentTimeMillis();
         lastSentMs = now;
         try {
+            String beatId = ApiClient.prefs(this).getString("active_route_plan_id", "");
             JSONObject pt = new JSONObject()
                 .put("lat", loc.getLatitude())
                 .put("lon", loc.getLongitude())
                 .put("accuracy", loc.getAccuracy())
                 .put("speed", loc.getSpeed())
                 .put("recorded_at", now);
+            if (!beatId.isEmpty()) pt.put("route_plan_id", beatId);
             JSONObject body = new JSONObject().put("points", new JSONArray().put(pt));
             ApiClient.request(this, "POST", "/api/tracking/points", body, (ok, data, err) -> {});
         } catch (Throwable ignored) {

@@ -677,6 +677,7 @@ public final class MainActivity extends Activity {
         ApiClient.uploadMultipart(this, "/api/attendance/check-in", fields, "selfie", pendingSelfieJpeg, "selfie.jpg", (ok, data, err) -> {
             if (!ok && (data == null || !data.has("attendance_id"))) {
                 toast(err != null ? err : "Check-in failed.");
+                if (!isLoggedIn()) runOnUiThread(this::render);
                 return;
             }
             pendingSelfieJpeg = null;
@@ -697,6 +698,7 @@ public final class MainActivity extends Activity {
             }
             ApiClient.request(this, "POST", "/api/attendance/check-out", bodyObj, (ok, data, err) -> {
                 try { stopService(new Intent(this, TrackingService.class)); } catch (Throwable ignored) {}
+                ApiClient.prefs(this).edit().remove("active_route_plan_id").apply();
                 toast(ok ? "Checked out successfully." : (err != null ? err : "Check-out failed."));
                 runOnUiThread(this::render);
             });
@@ -754,6 +756,13 @@ public final class MainActivity extends Activity {
                 if (!r.optString("notes").isEmpty()) {
                     TextView nt = txt(rc, r.optString("notes"), 12, GRAY, false);
                     ((LinearLayout.LayoutParams) nt.getLayoutParams()).topMargin = dp(4);
+                }
+
+                String routeId = r.optString("id");
+                if ("assigned".equals(rSt)) {
+                    btn(rc, "Start Beat", GREEN, 0xFF04281B, () -> startBeat(routeId));
+                } else if ("in_progress".equals(rSt)) {
+                    btn(rc, "End Beat", 0xFFFFE4E6, 0xFFBE123C, () -> endBeat(routeId));
                 }
 
                 JSONArray stops = r.optJSONArray("stops");
@@ -842,6 +851,27 @@ public final class MainActivity extends Activity {
                 }
             }
         }));
+    }
+
+    void startBeat(String routeId) {
+        toast("Starting beat...");
+        ApiClient.request(this, "POST", "/api/routes/" + routeId + "/start", new JSONObject(), (ok, data, err) -> {
+            if (!ok) { toast(err != null ? err : "Could not start beat."); return; }
+            ApiClient.prefs(this).edit().putString("active_route_plan_id", routeId).apply();
+            TrackingService.sendNow(this);
+            toast("Beat started!");
+            runOnUiThread(this::render);
+        });
+    }
+
+    void endBeat(String routeId) {
+        toast("Ending beat...");
+        ApiClient.request(this, "POST", "/api/routes/" + routeId + "/end", new JSONObject(), (ok, data, err) -> {
+            if (!ok) { toast(err != null ? err : "Could not end beat."); return; }
+            ApiClient.prefs(this).edit().remove("active_route_plan_id").apply();
+            toast("Beat completed and saved!");
+            runOnUiThread(this::render);
+        });
     }
 
     String stopQuery(JSONObject s) {

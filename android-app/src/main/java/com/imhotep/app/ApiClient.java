@@ -57,6 +57,9 @@ final class ApiClient {
                 if (code >= 200 && code < 300) {
                     cb.onResult(true, json, null);
                 } else {
+                    if (code == 401 && !"/api/auth/login".equals(path)) {
+                        prefs(ctx).edit().remove("token").apply();
+                    }
                     cb.onResult(false, json, json.optString("error", "Server error " + code));
                 }
             } catch (Exception ex) {
@@ -107,6 +110,9 @@ final class ApiClient {
                 if (code >= 200 && code < 300) {
                     cb.onResult(true, json, null);
                 } else {
+                    if (code == 401) {
+                        prefs(ctx).edit().remove("token").apply();
+                    }
                     cb.onResult(false, json, json.optString("error", "Upload failed " + code));
                 }
             } catch (Exception ex) {

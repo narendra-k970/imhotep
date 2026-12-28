@@ -81,10 +81,14 @@ async function runTests() {
     const { route } = await routeRes.json();
     assert.strictEqual(route.stops.length, 2);
 
-    // Rep fetches assigned route
+    // Rep fetches assigned route & starts beat
     const myRoutes = await fetch(`${base}/api/routes/my?date=${today}`, { headers: repHdr }).then((r) => r.json());
     assert.strictEqual(myRoutes.routes.length, 1);
     assert.strictEqual(myRoutes.routes[0].stops[0].outlet_name, 'MedPlus Central');
+
+    const startBeatRes = await fetch(`${base}/api/routes/${route.id}/start`, { method: 'POST', headers: repHdr }).then((r) => r.json());
+    assert.strictEqual(startBeatRes.route.status, 'in_progress');
+    assert(startBeatRes.route.started_at);
 
     // 6. Rep attendance check-in with selfie + GPS
     const pngStub = new Blob([Buffer.from('89504e470d0a1a0a', 'hex')], { type: 'image/png' });
@@ -121,6 +125,12 @@ async function runTests() {
     const live = await fetch(`${base}/api/tracking/live`, { headers: adminHdr }).then((r) => r.json());
     const foundRep = live.live.find((x) => x.id === rep.id);
     assert(foundRep && foundRep.latest_point.lat === 28.6180);
+
+    // End beat & verify beat-specific GPS trail is saved
+    const endBeatRes = await fetch(`${base}/api/routes/${route.id}/end`, { method: 'POST', headers: repHdr }).then((r) => r.json());
+    assert.strictEqual(endBeatRes.route.status, 'completed');
+    const beatTrail = await fetch(`${base}/api/tracking/route?routePlanId=${route.id}`, { headers: adminHdr }).then((r) => r.json());
+    assert.strictEqual(beatTrail.points.length, 2);
 
     // 8. Rep logs visit with store photo & route_stop_id
     const visitForm = new FormData();
