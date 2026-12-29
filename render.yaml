@@ -12,3 +12,5 @@ services:
         generateValue: true
       - key: IMHOTEP_ADMIN_PASSWORD
         value: Admin@123456
+      - key: MONGODB_URI
+        sync: false
