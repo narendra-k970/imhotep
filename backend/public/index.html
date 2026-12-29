@@ -45,6 +45,7 @@
         <button class="nav-btn" data-tab="visits">Visits &amp; Store Photos</button>
         <button class="nav-btn" data-tab="orders">Orders &amp; Payments</button>
         <button class="nav-btn" data-tab="targets">Monthly Targets</button>
+        <button class="nav-btn" data-tab="pharmacists">Pharmacists &amp; Queries</button>
         <button class="nav-btn" data-tab="support">Remote Live Support</button>
         <button class="nav-btn" data-tab="users">Team &amp; Reps</button>
       </nav>
@@ -320,13 +321,63 @@
         </div>
       </section>
 
+      <!-- TAB: PHARMACISTS & QUERIES -->
+      <section id="tab-pharmacists" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Pharmacist Queries &amp; Support Requests</h3>
+            <select id="queryStatusFilter" class="inline-input">
+              <option value="">All Statuses</option>
+              <option value="open">Open</option>
+              <option value="in_progress">In Progress</option>
+              <option value="resolved">Resolved</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Pharmacist &amp; Store</th>
+                  <th>Category / Priority</th>
+                  <th>Query Details</th>
+                  <th>Photo / GPS</th>
+                  <th>Status &amp; Reply</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="queriesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Pharmacist Accounts</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Phone</th>
+                  <th>Store / Territory</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="pharmacistsListBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB: TEAM / USERS -->
       <section id="tab-users" class="tab-pane hidden">
         <div class="card">
           <div class="card-head">
-            <h3>Add New Field Rep or Admin</h3>
+            <h3>Add New Field Rep or Pharmacist</h3>
           </div>
-          <form id="userForm" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:end">
+          <form id="userForm" style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;align-items:end">
             <div class="field" style="margin:0">
               <label>Full Name</label>
               <input id="uName" type="text" placeholder="Rahul Verma" required>
@@ -336,14 +387,21 @@
               <input id="uPhone" type="text" placeholder="9876543212" required>
             </div>
             <div class="field" style="margin:0">
-              <label>Territory</label>
-              <input id="uTerritory" type="text" placeholder="West Delhi">
+              <label>Role</label>
+              <select id="uRole">
+                <option value="rep">Field Rep</option>
+                <option value="pharmacist">Pharmacist</option>
+              </select>
+            </div>
+            <div class="field" style="margin:0">
+              <label>Territory / Store</label>
+              <input id="uTerritory" type="text" placeholder="Sector 63 / Apollo">
             </div>
             <div class="field" style="margin:0">
               <label>Password</label>
               <input id="uPassword" type="password" placeholder="Min 6 chars" required>
             </div>
-            <button type="submit" class="btn btn-primary">Create Rep</button>
+            <button type="submit" class="btn btn-primary">Create Account</button>
           </form>
         </div>
 

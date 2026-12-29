@@ -84,8 +84,8 @@ function createApp(ioRef = null) {
     if (!name || !phone || !password || String(password).length < 6) {
       return res.status(400).json({ error: 'Name, phone, and password (min 6 chars) are required' });
     }
-    if (!['admin', 'rep'].includes(role)) {
-      return res.status(400).json({ error: 'Role must be admin or rep' });
+    if (!['admin', 'rep', 'pharmacist'].includes(role)) {
+      return res.status(400).json({ error: 'Role must be admin, rep, or pharmacist' });
     }
     const cleanPhone = String(phone).trim();
     const cleanEmail = email ? String(email).trim() : null;
@@ -559,6 +559,73 @@ function createApp(ioRef = null) {
     const repId = req.user.role === 'admin' ? (req.query.repId ? String(req.query.repId) : null) : req.user.id;
     const payments = await db.listPayments({ repId });
     res.json({ payments });
+  }));
+
+  // ---------------- PHARMACIST QUERIES ----------------
+  app.post('/api/queries', requireAuth, upload.single('photo'), asyncHandler(async (req, res) => {
+    const {
+      store_name,
+      category = 'Medicine Availability',
+      priority = 'normal',
+      subject,
+      message,
+      lat,
+      lon,
+    } = req.body || {};
+
+    if (!store_name || !subject || !message) {
+      return res.status(400).json({ error: 'store_name, subject, and message are required' });
+    }
+    const cleanPriority = ['normal', 'urgent'].includes(priority) ? priority : 'normal';
+    const now = Date.now();
+    const photoUrl = req.file ? await db.saveMedia('queries', req.file) : '';
+
+    const q = await db.createQuery({
+      id: uuidv4(),
+      user_id: req.user.id,
+      store_name: String(store_name).trim(),
+      category: String(category || 'General').trim(),
+      priority: cleanPriority,
+      subject: String(subject).trim(),
+      message: String(message).trim(),
+      photo_url: photoUrl,
+      lat: lat !== undefined && lat !== '' ? Number(lat) : null,
+      lon: lon !== undefined && lon !== '' ? Number(lon) : null,
+      status: 'open',
+      admin_reply: '',
+      created_at: now,
+      updated_at: now,
+    });
+    res.status(201).json({ query: q });
+  }));
+
+  app.get('/api/queries', requireAuth, asyncHandler(async (req, res) => {
+    const userId = req.user.role === 'admin' ? (req.query.userId ? String(req.query.userId) : null) : req.user.id;
+    const status = req.query.status ? String(req.query.status) : null;
+    const queries = await db.listQueries({ userId, status });
+    res.json({ queries });
+  }));
+
+  app.patch('/api/queries/:id', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+    const existing = await db.findQueryById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Query not found' });
+
+    const { status, admin_reply } = req.body || {};
+    const nextStatus = status && ['open', 'in_progress', 'resolved'].includes(status) ? status : existing.status;
+    const nextReply = admin_reply !== undefined ? String(admin_reply).trim() : existing.admin_reply;
+    const updated = await db.updateQuery(existing.id, {
+      status: nextStatus,
+      admin_reply: nextReply,
+      updated_at: Date.now(),
+    });
+    res.json({ query: updated });
+  }));
+
+  app.delete('/api/queries/:id', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+    const existing = await db.findQueryById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Query not found' });
+    await db.deleteQuery(existing.id);
+    res.json({ ok: true });
   }));
 
   app.post('/api/targets', requireAuth, requireAdmin, asyncHandler(async (req, res) => {

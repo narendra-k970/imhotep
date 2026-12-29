@@ -88,6 +88,8 @@ async function initDb() {
       mdb.collection('targets').createIndex({ rep_id: 1, target_month: 1 }, { unique: true }),
       mdb.collection('devices').createIndex({ id: 1 }, { unique: true }),
       mdb.collection('support_sessions').createIndex({ id: 1 }, { unique: true }),
+      mdb.collection('queries').createIndex({ id: 1 }, { unique: true }),
+      mdb.collection('queries').createIndex({ user_id: 1, created_at: -1 }),
       mdb.collection('media').createIndex({ key: 1 }, { unique: true }),
     ]);
 
@@ -120,7 +122,7 @@ async function initDb() {
 
   sqldb.run(`
     PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL, email TEXT UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','rep')), territory TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL, email TEXT UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','rep','pharmacist')), territory TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS route_plans (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, route_date TEXT NOT NULL, title TEXT NOT NULL, notes TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'assigned', started_at INTEGER, ended_at INTEGER, created_by TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS route_stops (id TEXT PRIMARY KEY, route_plan_id TEXT NOT NULL, seq INTEGER NOT NULL, outlet_name TEXT NOT NULL, outlet_type TEXT NOT NULL DEFAULT 'Pharmacy', address TEXT DEFAULT '', lat REAL, lon REAL, contact_person TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', visited_at INTEGER);
     CREATE TABLE IF NOT EXISTS attendance (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, work_date TEXT NOT NULL, check_in_at INTEGER NOT NULL, check_in_lat REAL, check_in_lon REAL, check_in_acc REAL, selfie_url TEXT DEFAULT '', check_out_at INTEGER, check_out_lat REAL, check_out_lon REAL, status TEXT NOT NULL DEFAULT 'on_duty', notes TEXT DEFAULT '');
@@ -131,6 +133,7 @@ async function initDb() {
     CREATE TABLE IF NOT EXISTS targets (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, target_month TEXT NOT NULL, target_amount REAL NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(rep_id, target_month));
     CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, device_name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'Android', os_version TEXT DEFAULT '', online INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS support_sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, rep_id TEXT NOT NULL, admin_id TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'both', status TEXT NOT NULL DEFAULT 'requested', started_at INTEGER, ended_at INTEGER, end_reason TEXT DEFAULT '', created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS queries (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, store_name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'General', priority TEXT NOT NULL DEFAULT 'normal', subject TEXT NOT NULL, message TEXT NOT NULL, photo_url TEXT DEFAULT '', lat REAL, lon REAL, status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   `);
 
   const existingAdmin = sqlOne("SELECT id FROM users WHERE role='admin' LIMIT 1");
@@ -247,6 +250,7 @@ async function deleteUserCascade(uid) {
       mdb.collection('gps_points').deleteMany({ rep_id: uid }),
       mdb.collection('attendance').deleteMany({ rep_id: uid }),
       mdb.collection('targets').deleteMany({ rep_id: uid }),
+      mdb.collection('queries').deleteMany({ user_id: uid }),
       mdb.collection('route_plans').deleteMany({ rep_id: uid }),
       mdb.collection('users').deleteOne({ id: uid }),
     ]);
@@ -260,6 +264,7 @@ async function deleteUserCascade(uid) {
   sqlRun('DELETE FROM gps_points WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM attendance WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM targets WHERE rep_id = ?', [uid], false);
+  sqlRun('DELETE FROM queries WHERE user_id = ?', [uid], false);
   sqlRun('DELETE FROM route_stops WHERE route_plan_id IN (SELECT id FROM route_plans WHERE rep_id = ?)', [uid], false);
   sqlRun('DELETE FROM route_plans WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM users WHERE id = ?', [uid]);
@@ -854,6 +859,65 @@ async function listSupportSessions() {
   return sqlAll(`SELECT s.*, u.name AS rep_name, d.device_name, a.name AS admin_name FROM support_sessions s JOIN users u ON u.id = s.rep_id JOIN devices d ON d.id = s.device_id JOIN users a ON a.id = s.admin_id ORDER BY s.created_at DESC LIMIT 100`);
 }
 
+// ---------------- PHARMACIST QUERIES ----------------
+async function createQuery(q) {
+  if (isMongo()) {
+    await mdb.collection('queries').insertOne({ ...q });
+    return q;
+  }
+  sqlRun(
+    `INSERT INTO queries (id, user_id, store_name, category, priority, subject, message, photo_url, lat, lon, status, admin_reply, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [q.id, q.user_id, q.store_name, q.category, q.priority, q.subject, q.message, q.photo_url, q.lat, q.lon, q.status, q.admin_reply, q.created_at, q.updated_at]
+  );
+  return q;
+}
+
+async function listQueries({ userId, status }) {
+  if (isMongo()) {
+    const q = {};
+    if (userId) q.user_id = userId;
+    if (status) q.status = status;
+    const rows = await mdb.collection('queries').find(q).sort({ created_at: -1 }).limit(250).toArray();
+    const umap = await userMapByIds(rows.map((r) => r.user_id));
+    return rows.map((r) => ({
+      ...stripId(r),
+      user_name: umap[r.user_id]?.name || 'Unknown',
+      user_phone: umap[r.user_id]?.phone || '',
+      user_role: umap[r.user_id]?.role || 'pharmacist',
+      territory: umap[r.user_id]?.territory || '',
+    }));
+  }
+  let sql = 'SELECT q.*, u.name AS user_name, u.phone AS user_phone, u.role AS user_role, u.territory FROM queries q JOIN users u ON u.id = q.user_id WHERE 1=1';
+  const params = [];
+  if (userId) { sql += ' AND q.user_id = ?'; params.push(userId); }
+  if (status) { sql += ' AND q.status = ?'; params.push(status); }
+  sql += ' ORDER BY q.created_at DESC LIMIT 250';
+  return sqlAll(sql, params);
+}
+
+async function findQueryById(id) {
+  if (isMongo()) return stripId(await mdb.collection('queries').findOne({ id }));
+  return sqlOne('SELECT * FROM queries WHERE id = ?', [id]);
+}
+
+async function updateQuery(id, patch) {
+  if (isMongo()) {
+    await mdb.collection('queries').updateOne({ id }, { $set: patch });
+    return stripId(await mdb.collection('queries').findOne({ id }));
+  }
+  sqlRun('UPDATE queries SET status = ?, admin_reply = ?, updated_at = ? WHERE id = ?', [patch.status, patch.admin_reply, patch.updated_at, id]);
+  return sqlOne('SELECT * FROM queries WHERE id = ?', [id]);
+}
+
+async function deleteQuery(id) {
+  if (isMongo()) {
+    await mdb.collection('queries').deleteOne({ id });
+    return;
+  }
+  sqlRun('DELETE FROM queries WHERE id = ?', [id]);
+}
+
 // ---------------- MEDIA (SELFIE / STORE / PAYMENT PROOF) ----------------
 async function saveMedia(folder, file) {
   if (!file || !file.buffer) return '';
@@ -947,6 +1011,11 @@ module.exports = {
   findSupportSessionById,
   updateSupportSession,
   listSupportSessions,
+  createQuery,
+  listQueries,
+  findQueryById,
+  updateQuery,
+  deleteQuery,
   saveMedia,
   getMedia,
 };

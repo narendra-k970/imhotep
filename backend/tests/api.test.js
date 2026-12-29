@@ -255,7 +255,52 @@ async function runTests() {
     const delRep = await fetch(`${base}/api/users/${rep.id}`, { method: 'DELETE', headers: adminHdr });
     assert.strictEqual(delRep.status, 200);
 
-    console.log('ALL TESTS PASSED: Auth, Users, Day-wise Routes, Selfie Attendance, Live GPS, Visits, Orders, Payments, Targets, User-Accepted Live Support & Delete.');
+    // 14. Pharmacist role + Query workflow
+    const pharmRes = await fetch(`${base}/api/users`, {
+      method: 'POST',
+      headers: adminHdr,
+      body: JSON.stringify({
+        name: 'Anil Pharmacist',
+        phone: '9000000002',
+        territory: 'Apollo Sector 63',
+        password: 'Pharm@123',
+        role: 'pharmacist',
+      }),
+    });
+    assert.strictEqual(pharmRes.status, 201);
+    const { user: pharm } = await pharmRes.json();
+
+    const pharmLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: '9000000002', password: 'Pharm@123' }),
+    }).then((r) => r.json());
+    const pharmHdr = { Authorization: `Bearer ${pharmLogin.token}` };
+
+    const qForm = new FormData();
+    qForm.append('store_name', 'Apollo Sector 63');
+    qForm.append('category', 'Medicine Availability');
+    qForm.append('priority', 'urgent');
+    qForm.append('subject', 'Need Cardio-500');
+    qForm.append('message', 'Out of stock, need 20 boxes today.');
+    qForm.append('photo', pngStub, 'shelf.png');
+
+    const qCreate = await fetch(`${base}/api/queries`, { method: 'POST', headers: pharmHdr, body: qForm });
+    assert.strictEqual(qCreate.status, 201);
+    const { query } = await qCreate.json();
+    assert(query.photo_url.startsWith('/uploads/queries/'));
+
+    const qReply = await fetch(`${base}/api/queries/${query.id}`, {
+      method: 'PATCH',
+      headers: adminHdr,
+      body: JSON.stringify({ status: 'resolved', admin_reply: 'Dispatched from Noida godown.' }),
+    }).then((r) => r.json());
+    assert.strictEqual(qReply.query.status, 'resolved');
+
+    const delPharm = await fetch(`${base}/api/users/${pharm.id}`, { method: 'DELETE', headers: adminHdr });
+    assert.strictEqual(delPharm.status, 200);
+
+    console.log('ALL TESTS PASSED: Auth, Users, Routes, Attendance, GPS, Visits, Orders, Payments, Targets, Support, Pharmacist Queries & Delete.');
   } finally {
     server.close();
     if (fs.existsSync(TEST_DB)) fs.unlinkSync(TEST_DB);

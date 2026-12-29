@@ -191,6 +191,7 @@ async function refreshCurrentTab() {
     else if (state.tab === 'visits') await loadVisits();
     else if (state.tab === 'orders') await loadOrdersAndPayments();
     else if (state.tab === 'targets') await loadTargets();
+    else if (state.tab === 'pharmacists') await loadPharmacistsAndQueries();
     else if (state.tab === 'support') await loadSupport();
     else if (state.tab === 'users') await loadUsers();
   } catch (err) {
@@ -785,6 +786,7 @@ async function loadTargets() {
 $('userForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
+    const role = $('uRole') ? $('uRole').value : 'rep';
     await api('/api/users', {
       method: 'POST',
       body: {
@@ -792,10 +794,10 @@ $('userForm').addEventListener('submit', async (e) => {
         phone: $('uPhone').value.trim(),
         territory: $('uTerritory').value.trim(),
         password: $('uPassword').value,
-        role: 'rep',
+        role,
       },
     });
-    toast('Field rep created!');
+    toast(role === 'pharmacist' ? 'Pharmacist account created!' : 'Field rep created!');
     $('userForm').reset();
     await loadReps();
     await loadUsers();
@@ -839,11 +841,110 @@ async function loadUsers() {
         <td>${esc(u.territory || '—')}</td>
         <td><span class="badge ${u.active ? 'badge-green' : 'badge-red'}">${u.active ? 'Active' : 'Inactive'}</span></td>
         <td style="display:flex;gap:6px;flex-wrap:wrap">
-          ${u.role === 'rep' ? `<button class="btn btn-sm" onclick="toggleUserActive('${esc(u.id)}', ${!u.active})">${u.active ? 'Disable' : 'Enable'}</button><button class="btn btn-danger btn-sm" onclick="deleteUser('${esc(u.id)}','${esc(u.name)}')">Delete</button>` : '<span class="muted">Protected</span>'}
+          ${u.role !== 'admin' ? `<button class="btn btn-sm" onclick="toggleUserActive('${esc(u.id)}', ${!u.active})">${u.active ? 'Disable' : 'Enable'}</button><button class="btn btn-danger btn-sm" onclick="deleteUser('${esc(u.id)}','${esc(u.name)}')">Delete</button>` : '<span class="muted">Protected</span>'}
         </td>
       </tr>
     `)
     .join('');
+}
+
+// ---------------- PHARMACISTS & QUERIES ----------------
+if ($('queryStatusFilter')) {
+  $('queryStatusFilter').addEventListener('change', loadPharmacistsAndQueries);
+}
+
+window.openQueryModal = (id, status, reply) => {
+  openModal(`
+    <h3 style="margin-top:0;color:var(--ink)">Respond to Pharmacist Query</h3>
+    <form id="qReplyForm">
+      <div class="field">
+        <label>Status</label>
+        <select id="qStatus">
+          <option value="open" ${status === 'open' ? 'selected' : ''}>Open</option>
+          <option value="in_progress" ${status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+          <option value="resolved" ${status === 'resolved' ? 'selected' : ''}>Resolved</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Admin Reply / Remarks</label>
+        <textarea id="qReply" rows="3" placeholder="Enter response for pharmacist...">${esc(reply || '')}</textarea>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Reply</button>
+      </div>
+    </form>
+  `);
+  $('qReplyForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/api/queries/${id}`, {
+        method: 'PATCH',
+        body: { status: $('qStatus').value, admin_reply: $('qReply').value.trim() },
+      });
+      closeModal();
+      toast('Query updated!');
+      await loadPharmacistsAndQueries();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+};
+
+window.deleteQuery = async (id) => {
+  if (!confirm('Delete this query?')) return;
+  try {
+    await api(`/api/queries/${id}`, { method: 'DELETE' });
+    toast('Query deleted!');
+    await loadPharmacistsAndQueries();
+  } catch (err) {
+    toast(err.message);
+  }
+};
+
+async function loadPharmacistsAndQueries() {
+  const st = $('queryStatusFilter') ? $('queryStatusFilter').value : '';
+  const [qData, uData] = await Promise.all([
+    api(`/api/queries${st ? '?status=' + encodeURIComponent(st) : ''}`),
+    api('/api/users'),
+  ]);
+
+  $('queriesBody').innerHTML = qData.queries.length
+    ? qData.queries
+        .map((q) => {
+          const gps = q.lat != null ? `<a href="https://maps.google.com/?q=${q.lat},${q.lon}" target="_blank" style="color:var(--blue)">Map</a>` : '<span class="muted">—</span>';
+          const photo = q.photo_url ? `<img src="${esc(q.photo_url)}" class="thumb" onclick="showPhoto('${esc(q.photo_url)}','${esc(q.store_name)} Query Photo')">` : '';
+          return `
+            <tr>
+              <td>${fmtTime(q.created_at)}</td>
+              <td><strong>${esc(q.user_name)}</strong><br><span class="muted">${esc(q.store_name)} · ${esc(q.user_phone)}</span></td>
+              <td><span class="badge badge-blue">${esc(q.category)}</span><br><span class="badge ${q.priority === 'urgent' ? 'badge-red' : 'badge-gray'}" style="margin-top:4px">${esc(q.priority)}</span></td>
+              <td><strong>${esc(q.subject)}</strong><br><span class="muted">${esc(q.message)}</span></td>
+              <td>${photo} ${gps}</td>
+              <td><span class="badge ${q.status === 'resolved' ? 'badge-green' : q.status === 'in_progress' ? 'badge-blue' : 'badge-amber'}">${esc(q.status.replace('_', ' '))}</span>${q.admin_reply ? `<br><span class="muted">${esc(q.admin_reply)}</span>` : ''}</td>
+              <td style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn btn-sm" onclick="openQueryModal('${esc(q.id)}','${esc(q.status)}','${esc(q.admin_reply || '')}')">Reply</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteQuery('${esc(q.id)}')">Delete</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join('')
+    : '<tr><td colspan="7" class="muted">No pharmacist queries submitted yet.</td></tr>';
+
+  const pharmacists = uData.users.filter((u) => u.role === 'pharmacist');
+  $('pharmacistsListBody').innerHTML = pharmacists.length
+    ? pharmacists
+        .map((p) => `
+          <tr>
+            <td><strong>${esc(p.name)}</strong></td>
+            <td>${esc(p.phone)}</td>
+            <td>${esc(p.territory || '—')}</td>
+            <td><span class="badge ${p.active ? 'badge-green' : 'badge-red'}">${p.active ? 'Active' : 'Inactive'}</span></td>
+          </tr>
+        `)
+        .join('')
+    : '<tr><td colspan="4" class="muted">No pharmacist accounts created yet. Create one in Team &amp; Reps.</td></tr>';
 }
 
 // ---------------- REMOTE LIVE SUPPORT (USER-ACCEPTED WEBRTC) ----------------
