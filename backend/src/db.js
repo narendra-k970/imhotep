@@ -133,8 +133,9 @@ async function initDb() {
     CREATE TABLE IF NOT EXISTS targets (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, target_month TEXT NOT NULL, target_amount REAL NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(rep_id, target_month));
     CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, device_name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'Android', os_version TEXT DEFAULT '', online INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS support_sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, rep_id TEXT NOT NULL, admin_id TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'both', status TEXT NOT NULL DEFAULT 'requested', started_at INTEGER, ended_at INTEGER, end_reason TEXT DEFAULT '', created_at INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS queries (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, store_name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'General', priority TEXT NOT NULL DEFAULT 'normal', subject TEXT NOT NULL, message TEXT NOT NULL, photo_url TEXT DEFAULT '', lat REAL, lon REAL, status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS queries (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, store_name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'General', priority TEXT NOT NULL DEFAULT 'normal', subject TEXT NOT NULL, message TEXT NOT NULL, photo_url TEXT DEFAULT '', lat REAL, lon REAL, status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT DEFAULT '', messages_json TEXT DEFAULT '[]', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   `);
+  try { sqldb.run("ALTER TABLE queries ADD COLUMN messages_json TEXT DEFAULT '[]'"); } catch {}
 
   const existingAdmin = sqlOne("SELECT id FROM users WHERE role='admin' LIMIT 1");
   if (!existingAdmin) {
@@ -860,15 +861,31 @@ async function listSupportSessions() {
 }
 
 // ---------------- PHARMACIST QUERIES ----------------
+function normalizeQuery(row) {
+  if (!row) return null;
+  let msgs = Array.isArray(row.messages) ? row.messages : [];
+  if (!msgs.length && row.messages_json) {
+    try { msgs = JSON.parse(row.messages_json); } catch { msgs = []; }
+  }
+  if (!msgs.length && row.message) {
+    msgs = [{ id: 'init', sender_role: 'pharmacist', sender_name: row.user_name || 'Pharmacist', text: row.message, created_at: row.created_at }];
+    if (row.admin_reply) {
+      msgs.push({ id: 'init-reply', sender_role: 'admin', sender_name: 'Admin', text: row.admin_reply, created_at: row.updated_at || row.created_at });
+    }
+  }
+  const { messages_json, ...rest } = row;
+  return { ...rest, messages: msgs };
+}
+
 async function createQuery(q) {
   if (isMongo()) {
     await mdb.collection('queries').insertOne({ ...q });
     return q;
   }
   sqlRun(
-    `INSERT INTO queries (id, user_id, store_name, category, priority, subject, message, photo_url, lat, lon, status, admin_reply, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [q.id, q.user_id, q.store_name, q.category, q.priority, q.subject, q.message, q.photo_url, q.lat, q.lon, q.status, q.admin_reply, q.created_at, q.updated_at]
+    `INSERT INTO queries (id, user_id, store_name, category, priority, subject, message, photo_url, lat, lon, status, admin_reply, messages_json, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [q.id, q.user_id, q.store_name, q.category, q.priority, q.subject, q.message, q.photo_url, q.lat, q.lon, q.status, q.admin_reply, JSON.stringify(q.messages || []), q.created_at, q.updated_at]
   );
   return q;
 }
@@ -878,9 +895,9 @@ async function listQueries({ userId, status }) {
     const q = {};
     if (userId) q.user_id = userId;
     if (status) q.status = status;
-    const rows = await mdb.collection('queries').find(q).sort({ created_at: -1 }).limit(250).toArray();
+    const rows = await mdb.collection('queries').find(q).sort({ updated_at: -1, created_at: -1 }).limit(250).toArray();
     const umap = await userMapByIds(rows.map((r) => r.user_id));
-    return rows.map((r) => ({
+    return rows.map((r) => normalizeQuery({
       ...stripId(r),
       user_name: umap[r.user_id]?.name || 'Unknown',
       user_phone: umap[r.user_id]?.phone || '',
@@ -892,22 +909,46 @@ async function listQueries({ userId, status }) {
   const params = [];
   if (userId) { sql += ' AND q.user_id = ?'; params.push(userId); }
   if (status) { sql += ' AND q.status = ?'; params.push(status); }
-  sql += ' ORDER BY q.created_at DESC LIMIT 250';
-  return sqlAll(sql, params);
+  sql += ' ORDER BY q.updated_at DESC, q.created_at DESC LIMIT 250';
+  return sqlAll(sql, params).map(normalizeQuery);
 }
 
 async function findQueryById(id) {
-  if (isMongo()) return stripId(await mdb.collection('queries').findOne({ id }));
-  return sqlOne('SELECT * FROM queries WHERE id = ?', [id]);
+  if (isMongo()) {
+    const doc = stripId(await mdb.collection('queries').findOne({ id }));
+    if (!doc) return null;
+    const u = await findUserPublicById(doc.user_id);
+    return normalizeQuery({ ...doc, user_name: u?.name || 'Pharmacist', user_phone: u?.phone || '' });
+  }
+  const row = sqlOne('SELECT q.*, u.name AS user_name, u.phone AS user_phone FROM queries q JOIN users u ON u.id = q.user_id WHERE q.id = ?', [id]);
+  return normalizeQuery(row);
 }
 
 async function updateQuery(id, patch) {
   if (isMongo()) {
     await mdb.collection('queries').updateOne({ id }, { $set: patch });
-    return stripId(await mdb.collection('queries').findOne({ id }));
+    return findQueryById(id);
   }
   sqlRun('UPDATE queries SET status = ?, admin_reply = ?, updated_at = ? WHERE id = ?', [patch.status, patch.admin_reply, patch.updated_at, id]);
-  return sqlOne('SELECT * FROM queries WHERE id = ?', [id]);
+  return findQueryById(id);
+}
+
+async function addQueryMessage(id, msg, patch = {}) {
+  const existing = await findQueryById(id);
+  if (!existing) return null;
+  const nextMsgs = [...(existing.messages || []), msg];
+  const nextSet = { ...patch, updated_at: msg.created_at };
+  if (msg.sender_role === 'admin') nextSet.admin_reply = msg.text;
+
+  if (isMongo()) {
+    await mdb.collection('queries').updateOne({ id }, { $set: { ...nextSet, messages: nextMsgs } });
+    return findQueryById(id);
+  }
+  sqlRun(
+    'UPDATE queries SET status = ?, admin_reply = ?, messages_json = ?, updated_at = ? WHERE id = ?',
+    [nextSet.status || existing.status, nextSet.admin_reply !== undefined ? nextSet.admin_reply : existing.admin_reply, JSON.stringify(nextMsgs), nextSet.updated_at, id]
+  );
+  return findQueryById(id);
 }
 
 async function deleteQuery(id) {
@@ -1015,6 +1056,7 @@ module.exports = {
   listQueries,
   findQueryById,
   updateQuery,
+  addQueryMessage,
   deleteQuery,
   saveMedia,
   getMedia,

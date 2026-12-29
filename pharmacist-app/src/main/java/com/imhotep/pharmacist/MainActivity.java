@@ -40,6 +40,7 @@ public final class MainActivity extends Activity {
     LinearLayout bottomNav;
 
     String tab = "Home";
+    String activeQueryId = "";
     byte[] pendingSelfieJpeg = null;
     byte[] pendingQueryJpeg = null;
     ImageView queryPreview = null;
@@ -240,6 +241,7 @@ public final class MainActivity extends Activity {
             navItem.setPadding(dp(4), dp(6), dp(4), dp(6));
             navItem.setOnClickListener(v -> {
                 tab = key;
+                activeQueryId = "";
                 render();
             });
 
@@ -268,7 +270,10 @@ public final class MainActivity extends Activity {
         }
         if ("Home".equals(tab)) renderHome();
         else if ("Query".equals(tab)) renderQueryForm();
-        else if ("History".equals(tab)) renderQueryHistory();
+        else if ("History".equals(tab)) {
+            if (!activeQueryId.isEmpty()) renderQueryChat();
+            else renderQueryHistory();
+        }
         else renderProfile();
     }
 
@@ -667,7 +672,15 @@ public final class MainActivity extends Activity {
             status.setText("Showing " + arr.length() + " query(ies)");
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject q = arr.optJSONObject(i);
+                String qid = q.optString("id");
+                JSONArray msgs = q.optJSONArray("messages");
+                int msgCnt = msgs != null ? msgs.length() : 1;
+
                 LinearLayout qc = card();
+                qc.setOnClickListener(v -> {
+                    activeQueryId = qid;
+                    render();
+                });
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
@@ -689,9 +702,121 @@ public final class MainActivity extends Activity {
 
                 String reply = q.optString("admin_reply");
                 if (!reply.isEmpty()) {
-                    TextView repTv = txt(qc, "Admin Reply: " + reply, 13, GREEN, true);
-                    ((LinearLayout.LayoutParams) repTv.getLayoutParams()).topMargin = dp(6);
+                    TextView repTv = txt(qc, "Latest Admin Reply: " + reply, 12, GREEN, true);
+                    ((LinearLayout.LayoutParams) repTv.getLayoutParams()).topMargin = dp(4);
                 }
+                TextView chatHint = txt(qc, "Tap to open chat (" + msgCnt + " messages) ›", 12, BLUE, true);
+                ((LinearLayout.LayoutParams) chatHint.getLayoutParams()).topMargin = dp(6);
+            }
+        }));
+    }
+
+    // ---------------- QUERY CHAT THREAD ----------------
+    void renderQueryChat() {
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(-1, -2);
+        trp.bottomMargin = dp(10);
+
+        Button backBtn = new Button(this);
+        backBtn.setText("← Back");
+        backBtn.setAllCaps(false);
+        backBtn.setTextSize(12);
+        backBtn.setTextColor(NAVY);
+        backBtn.setTypeface(pop, Typeface.BOLD);
+        backBtn.setBackground(cardBg(0xFFFFFFFF, 10, LINE));
+        backBtn.setStateListAnimator(null);
+        backBtn.setOnClickListener(v -> { activeQueryId = ""; render(); });
+        topRow.addView(backBtn, new LinearLayout.LayoutParams(-2, dp(38)));
+
+        View sp = new View(this);
+        topRow.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        Button refBtn = new Button(this);
+        refBtn.setText("Refresh");
+        refBtn.setAllCaps(false);
+        refBtn.setTextSize(12);
+        refBtn.setTextColor(BLUE);
+        refBtn.setTypeface(pop, Typeface.BOLD);
+        refBtn.setBackground(cardBg(0xFFFFFFFF, 10, BLUE));
+        refBtn.setStateListAnimator(null);
+        refBtn.setOnClickListener(v -> render());
+        topRow.addView(refBtn, new LinearLayout.LayoutParams(-2, dp(38)));
+        body.addView(topRow, trp);
+
+        LinearLayout infoCard = card();
+        TextView titleTv = txt(infoCard, "Loading conversation...", 17, NAVY, true);
+        TextView metaTv = txt(infoCard, "", 12, GRAY, false);
+
+        LinearLayout chatContainer = new LinearLayout(this);
+        chatContainer.setOrientation(LinearLayout.VERTICAL);
+        body.addView(chatContainer, new LinearLayout.LayoutParams(-1, -2));
+
+        ApiClient.request(this, "GET", "/api/queries/" + activeQueryId, null, (ok, data, err) -> runOnUiThread(() -> {
+            if (!ok || data == null) {
+                titleTv.setText("Error: " + err);
+                if (!isLoggedIn()) render();
+                return;
+            }
+            JSONObject q = data.optJSONObject("query");
+            if (q == null) return;
+            String st = q.optString("status", "open");
+            titleTv.setText(q.optString("subject"));
+            metaTv.setText(q.optString("store_name") + " · " + q.optString("category") + " · Status: " + st.replace("_", " ").toUpperCase());
+
+            chatContainer.removeAllViews();
+            JSONArray msgs = q.optJSONArray("messages");
+            if (msgs != null) {
+                for (int i = 0; i < msgs.length(); i++) {
+                    JSONObject m = msgs.optJSONObject(i);
+                    boolean isMine = !"admin".equals(m.optString("sender_role"));
+
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setGravity(isMine ? Gravity.END : Gravity.START);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.bottomMargin = dp(10);
+
+                    TextView who = new TextView(this);
+                    who.setText(isMine ? "You" : m.optString("sender_name", "Admin"));
+                    who.setTextSize(11);
+                    who.setTextColor(isMine ? BLUE : GREEN);
+                    who.setTypeface(pop, Typeface.BOLD);
+                    row.addView(who);
+
+                    TextView bubble = new TextView(this);
+                    bubble.setText(m.optString("text"));
+                    bubble.setTextSize(14);
+                    bubble.setTypeface(pop);
+                    bubble.setTextColor(isMine ? 0xFFFFFFFF : INK);
+                    bubble.setBackground(isMine ? pill(BLUE, 14) : cardBg(0xFFFFFFFF, 14, LINE));
+                    bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+                    bubble.setMaxWidth(dp(280));
+                    row.addView(bubble);
+
+                    chatContainer.addView(row, rlp);
+                }
+            }
+
+            if (!"resolved".equals(st)) {
+                LinearLayout replyCard = card();
+                EditText msgEd = input(replyCard, "Send Next Message", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                msgEd.setHint("Type your reply here...");
+                btn(replyCard, "Send Message", GREEN, 0xFF04281B, () -> {
+                    String txtMsg = msgEd.getText().toString().trim();
+                    if (txtMsg.isEmpty()) { toast("Type a message first."); return; }
+                    try {
+                        JSONObject b = new JSONObject().put("text", txtMsg);
+                        ApiClient.request(this, "POST", "/api/queries/" + activeQueryId + "/messages", b, (ok2, d2, e2) -> {
+                            if (!ok2) { toast(e2 != null ? e2 : "Could not send message."); return; }
+                            runOnUiThread(this::render);
+                        });
+                    } catch (Exception ex) { toast(ex.getMessage()); }
+                });
+            } else {
+                LinearLayout closed = card();
+                txt(closed, "This query has been marked as RESOLVED by Admin.", 13, GREEN, true);
             }
         }));
     }

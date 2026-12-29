@@ -98,6 +98,7 @@ function logout() {
 }
 
 $('logoutBtn').addEventListener('click', logout);
+if ($('topLogoutBtn')) $('topLogoutBtn').addEventListener('click', logout);
 
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -853,42 +854,84 @@ if ($('queryStatusFilter')) {
   $('queryStatusFilter').addEventListener('change', loadPharmacistsAndQueries);
 }
 
-window.openQueryModal = (id, status, reply) => {
-  openModal(`
-    <h3 style="margin-top:0;color:var(--ink)">Respond to Pharmacist Query</h3>
-    <form id="qReplyForm">
-      <div class="field">
-        <label>Status</label>
-        <select id="qStatus">
-          <option value="open" ${status === 'open' ? 'selected' : ''}>Open</option>
-          <option value="in_progress" ${status === 'in_progress' ? 'selected' : ''}>In Progress</option>
-          <option value="resolved" ${status === 'resolved' ? 'selected' : ''}>Resolved</option>
-        </select>
+window.openQueryChat = async (id) => {
+  try {
+    const data = await api(`/api/queries/${id}`);
+    const q = data.query;
+    const msgs = q.messages || [];
+
+    const bubbles = msgs.map((m) => {
+      const isAdmin = m.sender_role === 'admin';
+      return `
+        <div style="display:flex;flex-direction:column;align-items:${isAdmin ? 'flex-end' : 'flex-start'};margin-bottom:10px">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:2px">${esc(m.sender_name || (isAdmin ? 'Admin' : 'Pharmacist'))} · ${fmtTime(m.created_at)}</div>
+          <div style="max-width:82%;padding:10px 13px;border-radius:12px;font-size:13px;background:${isAdmin ? 'var(--blue)' : '#eef5f7'};color:${isAdmin ? '#fff' : 'var(--text)'}">${esc(m.text)}</div>
+        </div>
+      `;
+    }).join('') || '<p class="muted">No messages yet.</p>';
+
+    openModal(`
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+        <div>
+          <strong style="color:var(--ink);font-size:16px">${esc(q.subject)}</strong>
+          <div class="muted">${esc(q.user_name || 'Pharmacist')} · ${esc(q.store_name)} · ${esc(q.category)}</div>
+        </div>
+        <button class="btn btn-sm" onclick="closeModal()">Close</button>
       </div>
-      <div class="field">
-        <label>Admin Reply / Remarks</label>
-        <textarea id="qReply" rows="3" placeholder="Enter response for pharmacist...">${esc(reply || '')}</textarea>
+      <div id="chatScrollBox" style="max-height:280px;overflow-y:auto;padding:12px;background:#fafdfd;border:1px solid var(--line);border-radius:10px;margin-bottom:12px">
+        ${bubbles}
       </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button type="button" class="btn" onclick="closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Reply</button>
-      </div>
-    </form>
-  `);
-  $('qReplyForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    try {
-      await api(`/api/queries/${id}`, {
-        method: 'PATCH',
-        body: { status: $('qStatus').value, admin_reply: $('qReply').value.trim() },
-      });
-      closeModal();
-      toast('Query updated!');
-      await loadPharmacistsAndQueries();
-    } catch (err) {
-      toast(err.message);
-    }
-  });
+      <form id="qChatForm">
+        <div style="display:grid;grid-template-columns:150px 1fr;gap:8px;margin-bottom:8px;align-items:center">
+          <select id="qChatStatus">
+            <option value="open" ${q.status === 'open' ? 'selected' : ''}>Open</option>
+            <option value="in_progress" ${q.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+            <option value="resolved" ${q.status === 'resolved' ? 'selected' : ''}>Resolved</option>
+          </select>
+          <input id="qChatText" type="text" placeholder="Type reply message...">
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button type="button" id="qSaveStatusBtn" class="btn btn-sm">Update Status Only</button>
+          <button type="submit" class="btn btn-primary btn-sm">Send Message</button>
+        </div>
+      </form>
+    `);
+
+    const box = $('chatScrollBox');
+    if (box) box.scrollTop = box.scrollHeight;
+
+    $('qSaveStatusBtn').addEventListener('click', async () => {
+      try {
+        await api(`/api/queries/${id}`, {
+          method: 'PATCH',
+          body: { status: $('qChatStatus').value },
+        });
+        toast('Status updated!');
+        await openQueryChat(id);
+        await loadPharmacistsAndQueries();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+
+    $('qChatForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = $('qChatText').value.trim();
+      if (!text) return toast('Enter a message first.');
+      try {
+        await api(`/api/queries/${id}/messages`, {
+          method: 'POST',
+          body: { text, status: $('qChatStatus').value },
+        });
+        await openQueryChat(id);
+        await loadPharmacistsAndQueries();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+  } catch (err) {
+    toast(err.message);
+  }
 };
 
 window.deleteQuery = async (id) => {
@@ -923,7 +966,7 @@ async function loadPharmacistsAndQueries() {
               <td>${photo} ${gps}</td>
               <td><span class="badge ${q.status === 'resolved' ? 'badge-green' : q.status === 'in_progress' ? 'badge-blue' : 'badge-amber'}">${esc(q.status.replace('_', ' '))}</span>${q.admin_reply ? `<br><span class="muted">${esc(q.admin_reply)}</span>` : ''}</td>
               <td style="display:flex;gap:6px;flex-wrap:wrap">
-                <button class="btn btn-sm" onclick="openQueryModal('${esc(q.id)}','${esc(q.status)}','${esc(q.admin_reply || '')}')">Reply</button>
+                <button class="btn btn-primary btn-sm" onclick="openQueryChat('${esc(q.id)}')">Chat (${(q.messages || []).length})</button>
                 <button class="btn btn-danger btn-sm" onclick="deleteQuery('${esc(q.id)}')">Delete</button>
               </td>
             </tr>

@@ -289,6 +289,24 @@ async function runTests() {
     assert.strictEqual(qCreate.status, 201);
     const { query } = await qCreate.json();
     assert(query.photo_url.startsWith('/uploads/queries/'));
+    assert.strictEqual(query.messages.length, 1);
+
+    // Admin replies in chat
+    const admMsg = await fetch(`${base}/api/queries/${query.id}/messages`, {
+      method: 'POST',
+      headers: adminHdr,
+      body: JSON.stringify({ text: 'Checking stock at Noida godown.' }),
+    }).then((r) => r.json());
+    assert.strictEqual(admMsg.query.messages.length, 2);
+    assert.strictEqual(admMsg.query.status, 'in_progress');
+
+    // Pharmacist sends follow-up message in same chat
+    const phMsg = await fetch(`${base}/api/queries/${query.id}/messages`, {
+      method: 'POST',
+      headers: { ...pharmHdr, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Okay, please confirm dispatch time.' }),
+    }).then((r) => r.json());
+    assert.strictEqual(phMsg.query.messages.length, 3);
 
     const qReply = await fetch(`${base}/api/queries/${query.id}`, {
       method: 'PATCH',
@@ -296,6 +314,14 @@ async function runTests() {
       body: JSON.stringify({ status: 'resolved', admin_reply: 'Dispatched from Noida godown.' }),
     }).then((r) => r.json());
     assert.strictEqual(qReply.query.status, 'resolved');
+
+    // Pharmacist cannot send after resolved
+    const closedRes = await fetch(`${base}/api/queries/${query.id}/messages`, {
+      method: 'POST',
+      headers: { ...pharmHdr, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'One more thing' }),
+    });
+    assert.strictEqual(closedRes.status, 400);
 
     const delPharm = await fetch(`${base}/api/users/${pharm.id}`, { method: 'DELETE', headers: adminHdr });
     assert.strictEqual(delPharm.status, 200);

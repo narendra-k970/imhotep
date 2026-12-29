@@ -580,6 +580,7 @@ function createApp(ioRef = null) {
     const now = Date.now();
     const photoUrl = req.file ? await db.saveMedia('queries', req.file) : '';
 
+    const cleanMsg = String(message).trim();
     const q = await db.createQuery({
       id: uuidv4(),
       user_id: req.user.id,
@@ -587,12 +588,19 @@ function createApp(ioRef = null) {
       category: String(category || 'General').trim(),
       priority: cleanPriority,
       subject: String(subject).trim(),
-      message: String(message).trim(),
+      message: cleanMsg,
       photo_url: photoUrl,
       lat: lat !== undefined && lat !== '' ? Number(lat) : null,
       lon: lon !== undefined && lon !== '' ? Number(lon) : null,
       status: 'open',
       admin_reply: '',
+      messages: [{
+        id: uuidv4(),
+        sender_role: req.user.role === 'admin' ? 'admin' : 'pharmacist',
+        sender_name: req.user.name,
+        text: cleanMsg,
+        created_at: now,
+      }],
       created_at: now,
       updated_at: now,
     });
@@ -606,6 +614,42 @@ function createApp(ioRef = null) {
     res.json({ queries });
   }));
 
+  app.get('/api/queries/:id', requireAuth, asyncHandler(async (req, res) => {
+    const q = await db.findQueryById(req.params.id);
+    if (!q) return res.status(404).json({ error: 'Query not found' });
+    if (req.user.role !== 'admin' && q.user_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    res.json({ query: q });
+  }));
+
+  app.post('/api/queries/:id/messages', requireAuth, asyncHandler(async (req, res) => {
+    const existing = await db.findQueryById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Query not found' });
+    if (req.user.role !== 'admin' && existing.user_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (existing.status === 'resolved' && req.user.role !== 'admin') {
+      return res.status(400).json({ error: 'This query is resolved. Raise a new query if needed.' });
+    }
+    const text = req.body && req.body.text ? String(req.body.text).trim() : '';
+    if (!text) return res.status(400).json({ error: 'Message text is required' });
+
+    const msg = {
+      id: uuidv4(),
+      sender_role: req.user.role === 'admin' ? 'admin' : 'pharmacist',
+      sender_name: req.user.name,
+      text,
+      created_at: Date.now(),
+    };
+    const nextStatus = (req.user.role === 'admin' && req.body.status && ['open', 'in_progress', 'resolved'].includes(req.body.status))
+      ? req.body.status
+      : (req.user.role === 'admin' && existing.status === 'open' ? 'in_progress' : existing.status);
+
+    const updated = await db.addQueryMessage(existing.id, msg, { status: nextStatus });
+    res.status(201).json({ query: updated });
+  }));
+
   app.patch('/api/queries/:id', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
     const existing = await db.findQueryById(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Query not found' });
@@ -613,11 +657,22 @@ function createApp(ioRef = null) {
     const { status, admin_reply } = req.body || {};
     const nextStatus = status && ['open', 'in_progress', 'resolved'].includes(status) ? status : existing.status;
     const nextReply = admin_reply !== undefined ? String(admin_reply).trim() : existing.admin_reply;
-    const updated = await db.updateQuery(existing.id, {
-      status: nextStatus,
-      admin_reply: nextReply,
-      updated_at: Date.now(),
-    });
+    let updated;
+    if (admin_reply !== undefined && nextReply && nextReply !== existing.admin_reply) {
+      updated = await db.addQueryMessage(existing.id, {
+        id: uuidv4(),
+        sender_role: 'admin',
+        sender_name: req.user.name,
+        text: nextReply,
+        created_at: Date.now(),
+      }, { status: nextStatus });
+    } else {
+      updated = await db.updateQuery(existing.id, {
+        status: nextStatus,
+        admin_reply: nextReply,
+        updated_at: Date.now(),
+      });
+    }
     res.json({ query: updated });
   }));
 
