@@ -97,7 +97,7 @@ function logout() {
   $('authScreen').classList.remove('hidden');
 }
 
-$('logoutBtn').addEventListener('click', logout);
+if ($('logoutBtn')) $('logoutBtn').addEventListener('click', logout);
 if ($('topLogoutBtn')) $('topLogoutBtn').addEventListener('click', logout);
 
 $('loginForm').addEventListener('submit', async (e) => {
@@ -124,7 +124,7 @@ $('loginForm').addEventListener('submit', async (e) => {
 async function enterApp() {
   $('authScreen').classList.add('hidden');
   $('appShell').classList.remove('hidden');
-  $('adminName').textContent = state.user.name;
+  if ($('adminName')) $('adminName').textContent = state.user.name;
 
   if (!$('filterDate').value) $('filterDate').value = todayIST();
   if (!$('filterMonth').value) $('filterMonth').value = monthIST();
