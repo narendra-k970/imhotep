@@ -16,6 +16,9 @@ import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.io.ByteArrayOutputStream;
+import java.text.SimpleDateFormat;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.*;
 
 public final class MainActivity extends Activity {
@@ -41,6 +44,7 @@ public final class MainActivity extends Activity {
 
     String tab = "Home";
     String activeQueryId = "";
+    YearMonth selectedMonth = YearMonth.now(ZoneId.of("Asia/Kolkata"));
     byte[] pendingSelfieJpeg = null;
     byte[] pendingQueryJpeg = null;
     ImageView queryPreview = null;
@@ -221,14 +225,16 @@ public final class MainActivity extends Activity {
 
         int[] navIcons = {
             android.R.drawable.ic_menu_today,
+            android.R.drawable.ic_menu_recent_history,
             android.R.drawable.ic_menu_edit,
             android.R.drawable.ic_menu_agenda,
             android.R.drawable.ic_menu_myplaces
         };
         String[][] tabs = {
             {"Home", "Home"},
-            {"Query", "Raise Query"},
-            {"History", "My Queries"},
+            {"Attendance", "Attendance"},
+            {"Query", "Query"},
+            {"History", "Chats"},
             {"Profile", "Profile"}
         };
         for (int idx = 0; idx < tabs.length; idx++) {
@@ -269,6 +275,7 @@ public final class MainActivity extends Activity {
             requestInitialPermissions();
         }
         if ("Home".equals(tab)) renderHome();
+        else if ("Attendance".equals(tab)) renderAttendanceHistory();
         else if ("Query".equals(tab)) renderQueryForm();
         else if ("History".equals(tab)) {
             if (!activeQueryId.isEmpty()) renderQueryChat();
@@ -817,6 +824,128 @@ public final class MainActivity extends Activity {
             } else {
                 LinearLayout closed = card();
                 txt(closed, "This query has been marked as RESOLVED by Admin.", 13, GREEN, true);
+            }
+        }));
+    }
+
+    // ---------------- MONTHLY ATTENDANCE ----------------
+    String fmtTimeIST(long ms) {
+        if (ms <= 0) return "—";
+        SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("Asia/Kolkata"));
+        return sdf.format(new Date(ms));
+    }
+
+    void renderAttendanceHistory() {
+        String ym = selectedMonth.toString();
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable hbg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{NAVY, BLUE});
+        hbg.setCornerRadius(dp(18));
+        hero.setBackground(hbg);
+        hero.setPadding(dp(20), dp(18), dp(20), dp(18));
+        hero.setElevation(dp(4));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+        hlp.bottomMargin = dp(14);
+        body.addView(hero, hlp);
+
+        LinearLayout mRow = new LinearLayout(this);
+        mRow.setOrientation(LinearLayout.HORIZONTAL);
+        mRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button prevBtn = new Button(this);
+        prevBtn.setText("◀");
+        prevBtn.setTextColor(0xFFFFFFFF);
+        prevBtn.setBackground(pill(0x33FFFFFF, 10));
+        prevBtn.setStateListAnimator(null);
+        prevBtn.setOnClickListener(v -> { selectedMonth = selectedMonth.minusMonths(1); render(); });
+        mRow.addView(prevBtn, new LinearLayout.LayoutParams(dp(44), dp(38)));
+
+        TextView mTv = new TextView(this);
+        mTv.setText(ym + " Attendance");
+        mTv.setTextSize(17);
+        mTv.setTextColor(0xFFFFFFFF);
+        mTv.setTypeface(pop, Typeface.BOLD);
+        mTv.setGravity(Gravity.CENTER);
+        mRow.addView(mTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button nextBtn = new Button(this);
+        nextBtn.setText("▶");
+        nextBtn.setTextColor(0xFFFFFFFF);
+        nextBtn.setBackground(pill(0x33FFFFFF, 10));
+        nextBtn.setStateListAnimator(null);
+        nextBtn.setOnClickListener(v -> { selectedMonth = selectedMonth.plusMonths(1); render(); });
+        mRow.addView(nextBtn, new LinearLayout.LayoutParams(dp(44), dp(38)));
+        hero.addView(mRow);
+
+        TextView sumTv = txt(hero, "Loading attendance...", 13, 0xFF9AF0CE, true);
+        ((LinearLayout.LayoutParams) sumTv.getLayoutParams()).topMargin = dp(10);
+
+        LinearLayout listWrap = new LinearLayout(this);
+        listWrap.setOrientation(LinearLayout.VERTICAL);
+        body.addView(listWrap, new LinearLayout.LayoutParams(-1, -2));
+
+        ApiClient.request(this, "GET", "/api/attendance?month=" + ym, null, (ok, data, err) -> runOnUiThread(() -> {
+            if (!ok || data == null) {
+                sumTv.setText("Error: " + err);
+                if (!isLoggedIn()) render();
+                return;
+            }
+            JSONArray arr = data.optJSONArray("attendance");
+            if (arr == null || arr.length() == 0) {
+                sumTv.setText("0 Days Present · 0 Shifts");
+                LinearLayout empty = new LinearLayout(this);
+                empty.setOrientation(LinearLayout.VERTICAL);
+                empty.setBackground(cardBg(0xFFFFFFFF, 16, LINE));
+                empty.setPadding(dp(18), dp(18), dp(18), dp(18));
+                txt(empty, "No Attendance Records", 16, NAVY, true);
+                txt(empty, "No check-ins recorded for " + ym + ".", 13, GRAY, false);
+                listWrap.addView(empty);
+                return;
+            }
+
+            HashSet<String> days = new HashSet<>();
+            for (int i = 0; i < arr.length(); i++) days.add(arr.optJSONObject(i).optString("work_date"));
+            sumTv.setText(days.size() + " Day(s) Present · " + arr.length() + " Shift(s)");
+
+            listWrap.removeAllViews();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject a = arr.optJSONObject(i);
+                LinearLayout ac = new LinearLayout(this);
+                ac.setOrientation(LinearLayout.VERTICAL);
+                ac.setBackground(cardBg(0xFFFFFFFF, 14, LINE));
+                ac.setPadding(dp(16), dp(14), dp(16), dp(14));
+                ac.setElevation(dp(2));
+                LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
+                alp.bottomMargin = dp(10);
+
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                TextView dt = new TextView(this);
+                dt.setText(a.optString("work_date"));
+                dt.setTextSize(15);
+                dt.setTextColor(NAVY);
+                dt.setTypeface(pop, Typeface.BOLD);
+                top.addView(dt, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                String st = a.optString("status", "on_duty");
+                boolean active = "on_duty".equals(st);
+                badgePill(top, active ? "ON DUTY" : "COMPLETED", active ? 0xFFE2F7EF : 0xFFDBEAFE, active ? 0xFF065F46 : BLUE);
+                ac.addView(top);
+
+                long inMs = a.optLong("check_in_at", 0);
+                long outMs = a.optLong("check_out_at", 0);
+                String line = "Check-In: " + fmtTimeIST(inMs) + "   ·   Check-Out: " + (outMs > 0 ? fmtTimeIST(outMs) : "Active");
+                TextView tm = txt(ac, line, 13, INK, false);
+                ((LinearLayout.LayoutParams) tm.getLayoutParams()).topMargin = dp(6);
+
+                if (outMs > inMs && inMs > 0) {
+                    long mins = (outMs - inMs) / 60000L;
+                    txt(ac, "Duration: " + (mins / 60) + "h " + (mins % 60) + "m", 12, GREEN, true);
+                }
+                listWrap.addView(ac, alp);
             }
         }));
     }

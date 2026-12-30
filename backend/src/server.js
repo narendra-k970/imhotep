@@ -308,8 +308,9 @@ function createApp(ioRef = null) {
 
   app.get('/api/attendance', requireAuth, asyncHandler(async (req, res) => {
     const date = req.query.date ? String(req.query.date) : null;
+    const month = req.query.month ? String(req.query.month) : null;
     const repId = req.user.role === 'admin' ? (req.query.repId ? String(req.query.repId) : null) : req.user.id;
-    const attendance = await db.listAttendance({ date, repId });
+    const attendance = await db.listAttendance({ date, month, repId });
     res.json({ attendance });
   }));
 

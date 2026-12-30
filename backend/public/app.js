@@ -612,6 +612,7 @@ async function loadAttendance() {
 // ---------------- VISITS ----------------
 async function loadVisits() {
   const qs = new URLSearchParams();
+  qs.set('date', $('filterDate').value || todayIST());
   if ($('filterRep').value) qs.set('repId', $('filterRep').value);
   const data = await api(`/api/visits?${qs.toString()}`);
 

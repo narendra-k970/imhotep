@@ -452,10 +452,14 @@ async function completeAttendance(id, patch) {
   return sqlOne('SELECT * FROM attendance WHERE id = ?', [id]);
 }
 
-async function listAttendance({ date, repId }) {
+async function listAttendance({ date, month, repId }) {
   if (isMongo()) {
     const q = {};
     if (date) q.work_date = date;
+    else if (month) {
+      const escaped = month.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      q.work_date = { $regex: `^${escaped}` };
+    }
     if (repId) q.rep_id = repId;
     const rows = await mdb.collection('attendance').find(q).sort({ check_in_at: -1 }).limit(200).toArray();
     const umap = await userMapByIds(rows.map((r) => r.rep_id));
@@ -469,6 +473,7 @@ async function listAttendance({ date, repId }) {
   let sql = 'SELECT a.*, u.name AS rep_name, u.phone AS rep_phone, u.territory AS rep_territory FROM attendance a JOIN users u ON u.id = a.rep_id WHERE 1=1';
   const params = [];
   if (date) { sql += ' AND a.work_date = ?'; params.push(date); }
+  else if (month) { sql += ' AND a.work_date LIKE ?'; params.push(`${month}%`); }
   if (repId) { sql += ' AND a.rep_id = ?'; params.push(repId); }
   sql += ' ORDER BY a.check_in_at DESC LIMIT 200';
   return sqlAll(sql, params);
