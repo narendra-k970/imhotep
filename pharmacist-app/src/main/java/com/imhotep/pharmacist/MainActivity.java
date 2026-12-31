@@ -439,6 +439,10 @@ public final class MainActivity extends Activity {
             hero.addView(btnRow);
         } else {
             txt(hero, "● Duty Active", 15, 0xFF9AF0CE, true);
+            long ciMs = ApiClient.prefs(this).getLong("check_in_at", 0);
+            if (ciMs > 0) {
+                txt(hero, "Checked in at: " + fmtTimeIST(ciMs), 13, 0xFFFFFFFF, true);
+            }
             txt(hero, "Your attendance shift is active with Imhotep Office.", 12, 0xFFD7E9EE, false);
             btn(hero, "Check Out (End Duty)", 0xFFFFE4E6, 0xFFBE123C, this::doCheckOut);
         }
@@ -577,6 +581,9 @@ public final class MainActivity extends Activity {
                 return;
             }
             pendingSelfieJpeg = null;
+            JSONObject attObj = data != null ? data.optJSONObject("attendance") : null;
+            long ciMs = attObj != null ? attObj.optLong("check_in_at", System.currentTimeMillis()) : System.currentTimeMillis();
+            ApiClient.prefs(this).edit().putLong("check_in_at", ciMs).apply();
             try { startForegroundService(new Intent(this, TrackingService.class)); } catch (Throwable ignored) {}
             toast(ok ? "Checked in! Duty started." : "Resumed active duty shift.");
             runOnUiThread(this::render);
@@ -590,6 +597,7 @@ public final class MainActivity extends Activity {
             if (loc != null) bodyObj.put("lat", loc.getLatitude()).put("lon", loc.getLongitude());
             ApiClient.request(this, "POST", "/api/attendance/check-out", bodyObj, (ok, data, err) -> {
                 try { stopService(new Intent(this, TrackingService.class)); } catch (Throwable ignored) {}
+                ApiClient.prefs(this).edit().remove("check_in_at").apply();
                 toast(ok ? "Checked out successfully." : (err != null ? err : "Check-out failed."));
                 runOnUiThread(this::render);
             });

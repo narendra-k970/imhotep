@@ -16,6 +16,9 @@ import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.io.ByteArrayOutputStream;
+import java.text.SimpleDateFormat;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.*;
 
 public final class MainActivity extends Activity {
@@ -41,6 +44,7 @@ public final class MainActivity extends Activity {
 
     String tab = "Home";
     String subForm = ""; // "", "visit", "order", "payment"
+    YearMonth selectedMonth = YearMonth.now(ZoneId.of("Asia/Kolkata"));
 
     byte[] pendingSelfieJpeg = null;
     byte[] pendingVisitJpeg = null;
@@ -442,6 +446,10 @@ public final class MainActivity extends Activity {
             hero.addView(btnRow);
         } else {
             txt(hero, "● Duty Active", 15, 0xFF9AF0CE, true);
+            long ciMs = ApiClient.prefs(this).getLong("check_in_at", 0);
+            if (ciMs > 0) {
+                txt(hero, "Checked in at: " + fmtTimeIST(ciMs), 13, 0xFFFFFFFF, true);
+            }
             txt(hero, "Your shift is active with Imhotep Office.", 12, 0xFFD7E9EE, false);
             btn(hero, "Check Out (End Duty)", 0xFFFFE4E6, 0xFFBE123C, this::doCheckOut);
         }
@@ -681,6 +689,9 @@ public final class MainActivity extends Activity {
                 return;
             }
             pendingSelfieJpeg = null;
+            JSONObject attObj = data != null ? data.optJSONObject("attendance") : null;
+            long ciMs = attObj != null ? attObj.optLong("check_in_at", System.currentTimeMillis()) : System.currentTimeMillis();
+            ApiClient.prefs(this).edit().putLong("check_in_at", ciMs).apply();
             try {
                 startForegroundService(new Intent(this, TrackingService.class));
             } catch (Throwable ignored) {}
@@ -698,7 +709,7 @@ public final class MainActivity extends Activity {
             }
             ApiClient.request(this, "POST", "/api/attendance/check-out", bodyObj, (ok, data, err) -> {
                 try { stopService(new Intent(this, TrackingService.class)); } catch (Throwable ignored) {}
-                ApiClient.prefs(this).edit().remove("active_route_plan_id").apply();
+                ApiClient.prefs(this).edit().remove("active_route_plan_id").remove("check_in_at").apply();
                 toast(ok ? "Checked out successfully." : (err != null ? err : "Check-out failed."));
                 runOnUiThread(this::render);
             });
@@ -972,7 +983,20 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(120), dp(120));
         imgLp.bottomMargin = dp(8);
         c.addView(visitPreview, imgLp);
-        btn(c, "Capture Store / Selfie Photo", 0xFFE6EFF2, NAVY, () -> openCamera(REQ_CAM_VISIT));
+        btn(c, "Capture Store / Selfie Photo (Required)", 0xFFE6EFF2, NAVY, () -> openCamera(REQ_CAM_VISIT));
+
+        View sep = new View(this);
+        sep.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(-1, dp(1));
+        sepLp.setMargins(0, dp(16), 0, dp(14));
+        c.addView(sep, sepLp);
+
+        txt(c, "Order Details (Optional)", 16, BLUE, true);
+        txt(c, "Fill only if an order was booked during this visit; otherwise leave blank.", 12, GRAY, false);
+        EditText ordSku = input(c, "Product / SKU (Optional)", "", InputType.TYPE_CLASS_TEXT);
+        EditText ordQty = input(c, "Quantity (Optional)", "", InputType.TYPE_CLASS_NUMBER);
+        EditText ordPrice = input(c, "Unit Price ₹ (Optional)", "", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText ordNotes = input(c, "Order Notes (Optional)", "", InputType.TYPE_CLASS_TEXT);
 
         btn(c, "Submit Visit", BLUE, 0xFFFFFFFF, () -> {
             String co = comp.getText().toString().trim();
@@ -982,9 +1006,29 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (pendingVisitJpeg == null) {
-                toast("Please capture store/selfie photo first.");
+                toast("Selfie / store photo is required before submitting visit.");
                 openCamera(REQ_CAM_VISIT);
                 return;
+            }
+            String sSku = ordSku.getText().toString().trim();
+            String sQty = ordQty.getText().toString().trim();
+            String sPrice = ordPrice.getText().toString().trim();
+            boolean anyOrder = !sSku.isEmpty() || !sQty.isEmpty() || !sPrice.isEmpty();
+            int qVal = 0;
+            double pVal = 0;
+            if (anyOrder) {
+                if (sSku.isEmpty() || sQty.isEmpty() || sPrice.isEmpty()) {
+                    toast("Enter SKU, Quantity, and Unit Price for the order (or leave all blank).");
+                    return;
+                }
+                try {
+                    qVal = Integer.parseInt(sQty);
+                    pVal = Double.parseDouble(sPrice);
+                    if (qVal <= 0 || pVal <= 0) throw new IllegalArgumentException();
+                } catch (Exception ex) {
+                    toast("Enter valid positive Quantity and Unit Price.");
+                    return;
+                }
             }
             boolean hasLoc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
@@ -1008,12 +1052,38 @@ public final class MainActivity extends Activity {
             f.put("lat", String.valueOf(loc.getLatitude()));
             f.put("lon", String.valueOf(loc.getLongitude()));
             f.put("accuracy", String.valueOf(loc.getAccuracy()));
+            final int finalQ = qVal;
+            final double finalP = pVal;
             toast("Uploading visit...");
             ApiClient.uploadMultipart(this, "/api/visits", f, "photo", pendingVisitJpeg, "visit.jpg", (ok, data, err) -> {
                 if (!ok) { toast(err); return; }
                 pendingVisitJpeg = null;
                 prefillCompany = "";
                 prefillStopId = "";
+                if (anyOrder) {
+                    try {
+                        JSONObject vObj = data != null ? data.optJSONObject("visit") : null;
+                        JSONObject ob = new JSONObject()
+                            .put("company_name", co)
+                            .put("sku", sSku)
+                            .put("qty", finalQ)
+                            .put("unit_price", finalP)
+                            .put("notes", ordNotes.getText().toString().trim());
+                        if (vObj != null && !vObj.optString("id").isEmpty()) ob.put("visit_id", vObj.optString("id"));
+                        ApiClient.request(this, "POST", "/api/orders", ob, (ok2, d2, e2) -> {
+                            if (!ok2) {
+                                toast("Visit saved, but order failed: " + e2);
+                            } else {
+                                JSONObject t = d2 != null ? d2.optJSONObject("target") : null;
+                                toast(t != null
+                                    ? "Visit & Order saved! Remaining Target: ₹" + Math.round(t.optDouble("remaining_amount"))
+                                    : "Visit & Order saved!");
+                            }
+                            runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
+                        });
+                        return;
+                    } catch (Exception ignored) {}
+                }
                 toast("Visit uploaded to Admin!");
                 runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
             });
@@ -1091,6 +1161,13 @@ public final class MainActivity extends Activity {
         btn(c, "Back", 0xFFE6EFF2, NAVY, () -> { subForm = ""; render(); });
     }
 
+    String fmtTimeIST(long ms) {
+        if (ms <= 0) return "—";
+        SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("Asia/Kolkata"));
+        return sdf.format(new Date(ms));
+    }
+
     // ---------------- PROFILE / SETUP ----------------
     void renderProfile() {
         String name = ApiClient.prefs(this).getString("user_name", "Field Rep");
@@ -1145,6 +1222,96 @@ public final class MainActivity extends Activity {
             ApiClient.prefs(this).edit().remove("token").apply();
             render();
         });
+
+        // Monthly Attendance & Times Card inside Profile
+        String ym = selectedMonth.toString();
+        LinearLayout attCard = card();
+        LinearLayout mRow = new LinearLayout(this);
+        mRow.setOrientation(LinearLayout.HORIZONTAL);
+        mRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button prevBtn = new Button(this);
+        prevBtn.setText("◀");
+        prevBtn.setTextColor(NAVY);
+        prevBtn.setBackground(pill(BG, 8));
+        prevBtn.setStateListAnimator(null);
+        prevBtn.setOnClickListener(v -> { selectedMonth = selectedMonth.minusMonths(1); render(); });
+        mRow.addView(prevBtn, new LinearLayout.LayoutParams(dp(40), dp(36)));
+
+        TextView mTv = new TextView(this);
+        mTv.setText("Attendance · " + ym);
+        mTv.setTextSize(15);
+        mTv.setTextColor(NAVY);
+        mTv.setTypeface(pop, Typeface.BOLD);
+        mTv.setGravity(Gravity.CENTER);
+        mRow.addView(mTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button nextBtn = new Button(this);
+        nextBtn.setText("▶");
+        nextBtn.setTextColor(NAVY);
+        nextBtn.setBackground(pill(BG, 8));
+        nextBtn.setStateListAnimator(null);
+        nextBtn.setOnClickListener(v -> { selectedMonth = selectedMonth.plusMonths(1); render(); });
+        mRow.addView(nextBtn, new LinearLayout.LayoutParams(dp(40), dp(36)));
+        attCard.addView(mRow);
+
+        TextView sumTv = txt(attCard, "Loading attendance...", 12, BLUE, true);
+        ((LinearLayout.LayoutParams) sumTv.getLayoutParams()).topMargin = dp(8);
+
+        LinearLayout attList = new LinearLayout(this);
+        attList.setOrientation(LinearLayout.VERTICAL);
+        attCard.addView(attList, new LinearLayout.LayoutParams(-1, -2));
+
+        ApiClient.request(this, "GET", "/api/attendance?month=" + ym, null, (ok, data, err) -> runOnUiThread(() -> {
+            if (!ok || data == null) {
+                sumTv.setText("Could not load attendance (" + err + ")");
+                return;
+            }
+            JSONArray arr = data.optJSONArray("attendance");
+            if (arr == null || arr.length() == 0) {
+                sumTv.setText("0 Days Present · 0 Shifts");
+                txt(attList, "No attendance records for " + ym + ".", 12, GRAY, false);
+                return;
+            }
+            HashSet<String> days = new HashSet<>();
+            for (int i = 0; i < arr.length(); i++) days.add(arr.optJSONObject(i).optString("work_date"));
+            sumTv.setText(days.size() + " Day(s) Present · " + arr.length() + " Shift(s)");
+
+            attList.removeAllViews();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject a = arr.optJSONObject(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setBackground(cardBg(BG, 10, LINE));
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                rlp.topMargin = dp(8);
+
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                TextView dt = new TextView(this);
+                dt.setText(a.optString("work_date"));
+                dt.setTextSize(14);
+                dt.setTextColor(NAVY);
+                dt.setTypeface(pop, Typeface.BOLD);
+                top.addView(dt, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                String st = a.optString("status", "on_duty");
+                boolean active = "on_duty".equals(st);
+                badgePill(top, active ? "ON DUTY" : "COMPLETED", active ? 0xFFE2F7EF : 0xFFDBEAFE, active ? 0xFF065F46 : BLUE);
+                row.addView(top);
+
+                long inMs = a.optLong("check_in_at", 0);
+                long outMs = a.optLong("check_out_at", 0);
+                txt(row, "In: " + fmtTimeIST(inMs) + "  ·  Out: " + (outMs > 0 ? fmtTimeIST(outMs) : "Active"), 12, INK, false);
+                if (outMs > inMs && inMs > 0) {
+                    long mins = (outMs - inMs) / 60000L;
+                    txt(row, "Duration: " + (mins / 60) + "h " + (mins % 60) + "m", 11, GREEN, true);
+                }
+                attList.addView(row, rlp);
+            }
+        }));
     }
 
     void infoRow(LinearLayout p, String label, String val) {
