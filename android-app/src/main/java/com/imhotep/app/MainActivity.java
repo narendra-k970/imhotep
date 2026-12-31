@@ -102,6 +102,52 @@ public final class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
+    Drawable navIcon(String type, int color) {
+        return new Drawable() {
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override public void draw(Canvas c) {
+                Rect b = getBounds();
+                float w = b.width(), h = b.height();
+                p.setColor(color);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(w * 0.085f);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeJoin(Paint.Join.ROUND);
+
+                if ("home".equals(type)) {
+                    Path path = new Path();
+                    path.moveTo(w * 0.14f, h * 0.46f);
+                    path.lineTo(w * 0.50f, h * 0.16f);
+                    path.lineTo(w * 0.86f, h * 0.46f);
+                    path.moveTo(w * 0.24f, h * 0.40f);
+                    path.lineTo(w * 0.24f, h * 0.84f);
+                    path.lineTo(w * 0.76f, h * 0.84f);
+                    path.lineTo(w * 0.76f, h * 0.40f);
+                    c.drawPath(path, p);
+                } else if ("route".equals(type)) {
+                    c.drawCircle(w * 0.50f, h * 0.36f, w * 0.15f, p);
+                    Path pin = new Path();
+                    pin.moveTo(w * 0.24f, h * 0.38f);
+                    pin.cubicTo(w * 0.24f, h * 0.14f, w * 0.76f, h * 0.14f, w * 0.76f, h * 0.38f);
+                    pin.cubicTo(w * 0.76f, h * 0.58f, w * 0.50f, h * 0.84f, w * 0.50f, h * 0.84f);
+                    pin.cubicTo(w * 0.50f, h * 0.84f, w * 0.24f, h * 0.58f, w * 0.24f, h * 0.38f);
+                    c.drawPath(pin, p);
+                } else if ("activity".equals(type)) {
+                    c.drawRoundRect(new RectF(w * 0.20f, h * 0.16f, w * 0.80f, h * 0.84f), w * 0.10f, w * 0.10f, p);
+                    c.drawLine(w * 0.34f, h * 0.38f, w * 0.66f, h * 0.38f, p);
+                    c.drawLine(w * 0.34f, h * 0.54f, w * 0.66f, h * 0.54f, p);
+                    c.drawLine(w * 0.34f, h * 0.70f, w * 0.54f, h * 0.70f, p);
+                } else {
+                    c.drawCircle(w * 0.50f, h * 0.34f, w * 0.17f, p);
+                    c.drawArc(new RectF(w * 0.20f, h * 0.58f, w * 0.80f, h * 1.02f), 180, 180, false, p);
+                }
+            }
+            @Override public void setAlpha(int a) {}
+            @Override public void setColorFilter(ColorFilter cf) {}
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
+
     int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
@@ -240,27 +286,21 @@ public final class MainActivity extends Activity {
         boolean onDuty = TrackingService.running;
         badgePill(topBar, onDuty ? "● ON DUTY" : "○ OFF DUTY", onDuty ? 0xFFE2F7EF : 0xFFE2E8F0, onDuty ? 0xFF065F46 : 0xFF475569);
 
-        // Bottom Navigation with Icons
-        int[] navIcons = {
-            android.R.drawable.ic_menu_today,
-            android.R.drawable.ic_menu_directions,
-            android.R.drawable.ic_menu_edit,
-            android.R.drawable.ic_menu_myplaces
-        };
+        // Bottom Navigation with crisp custom-drawn icons
         String[][] tabs = {
-            {"Home", "Home"},
-            {"Route", "Route"},
-            {"Log", "Activity"},
-            {"Setup", "Profile"}
+            {"Home", "Home", "home"},
+            {"Route", "Route", "route"},
+            {"Log", "Activity", "activity"},
+            {"Setup", "Profile", "profile"}
         };
         for (int idx = 0; idx < tabs.length; idx++) {
-            String key = tabs[idx][0], label = tabs[idx][1];
+            String key = tabs[idx][0], label = tabs[idx][1], iconType = tabs[idx][2];
             boolean active = key.equals(tab);
             LinearLayout navItem = new LinearLayout(this);
             navItem.setOrientation(LinearLayout.VERTICAL);
             navItem.setGravity(Gravity.CENTER);
-            navItem.setBackground(pill(active ? 0xFFE8F3FF : 0x00000000, 12));
-            navItem.setPadding(dp(6), dp(6), dp(6), dp(6));
+            navItem.setBackground(pill(active ? 0xFFE8F3FF : 0x00000000, 14));
+            navItem.setPadding(dp(6), dp(7), dp(6), dp(7));
             navItem.setOnClickListener(v -> {
                 tab = key;
                 subForm = "";
@@ -268,17 +308,16 @@ public final class MainActivity extends Activity {
             });
 
             ImageView ic = new ImageView(this);
-            ic.setImageResource(navIcons[idx]);
-            ic.setColorFilter(active ? BLUE : GRAY, PorterDuff.Mode.SRC_IN);
-            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(22), dp(22));
-            icLp.bottomMargin = dp(2);
+            ic.setImageDrawable(navIcon(iconType, active ? BLUE : 0xFF64748B));
+            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            icLp.bottomMargin = dp(3);
             navItem.addView(ic, icLp);
 
             TextView tv = new TextView(this);
             tv.setText(label);
-            tv.setTextSize(12);
+            tv.setTextSize(11.5f);
             tv.setGravity(Gravity.CENTER);
-            tv.setTextColor(active ? BLUE : GRAY);
+            tv.setTextColor(active ? BLUE : 0xFF64748B);
             tv.setTypeface(pop, active ? Typeface.BOLD : Typeface.NORMAL);
             navItem.addView(tv);
 
