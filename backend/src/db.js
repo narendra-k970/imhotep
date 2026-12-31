@@ -85,6 +85,7 @@ async function initDb() {
       mdb.collection('visits').createIndex({ id: 1 }, { unique: true }),
       mdb.collection('orders').createIndex({ id: 1 }, { unique: true }),
       mdb.collection('payments').createIndex({ id: 1 }, { unique: true }),
+      mdb.collection('deliveries').createIndex({ id: 1 }, { unique: true }),
       mdb.collection('targets').createIndex({ rep_id: 1, target_month: 1 }, { unique: true }),
       mdb.collection('devices').createIndex({ id: 1 }, { unique: true }),
       mdb.collection('support_sessions').createIndex({ id: 1 }, { unique: true }),
@@ -130,6 +131,7 @@ async function initDb() {
     CREATE TABLE IF NOT EXISTS visits (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, attendance_id TEXT, route_stop_id TEXT, company_name TEXT NOT NULL, person_met TEXT NOT NULL, person_phone TEXT DEFAULT '', category TEXT NOT NULL DEFAULT 'Pharmacy', notes TEXT DEFAULT '', next_visit_date TEXT DEFAULT '', lat REAL, lon REAL, accuracy REAL, photo_url TEXT DEFAULT '', visited_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, visit_id TEXT, company_name TEXT NOT NULL, sku TEXT NOT NULL, qty INTEGER NOT NULL, unit_price REAL NOT NULL, total_amount REAL NOT NULL, notes TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', invoice_ref TEXT DEFAULT '', billed_amount REAL DEFAULT 0, order_month TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, order_id TEXT, company_name TEXT NOT NULL, amount REAL NOT NULL, mode TEXT NOT NULL DEFAULT 'upi', reference_no TEXT DEFAULT '', notes TEXT DEFAULT '', proof_url TEXT DEFAULT '', collected_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, company_name TEXT NOT NULL, address TEXT DEFAULT '', receiver_name TEXT NOT NULL, receiver_phone TEXT DEFAULT '', order_ref TEXT DEFAULT '', items_summary TEXT NOT NULL, notes TEXT DEFAULT '', lat REAL, lon REAL, accuracy REAL, photo_url TEXT DEFAULT '', delivered_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS targets (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, target_month TEXT NOT NULL, target_amount REAL NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(rep_id, target_month));
     CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, rep_id TEXT NOT NULL, device_name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'Android', os_version TEXT DEFAULT '', online INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS support_sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, rep_id TEXT NOT NULL, admin_id TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'both', status TEXT NOT NULL DEFAULT 'requested', started_at INTEGER, ended_at INTEGER, end_reason TEXT DEFAULT '', created_at INTEGER NOT NULL);
@@ -246,6 +248,7 @@ async function deleteUserCascade(uid) {
       mdb.collection('support_sessions').deleteMany({ rep_id: uid }),
       mdb.collection('devices').deleteMany({ rep_id: uid }),
       mdb.collection('payments').deleteMany({ rep_id: uid }),
+      mdb.collection('deliveries').deleteMany({ rep_id: uid }),
       mdb.collection('orders').deleteMany({ rep_id: uid }),
       mdb.collection('visits').deleteMany({ rep_id: uid }),
       mdb.collection('gps_points').deleteMany({ rep_id: uid }),
@@ -260,6 +263,7 @@ async function deleteUserCascade(uid) {
   sqlRun('DELETE FROM support_sessions WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM devices WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM payments WHERE rep_id = ?', [uid], false);
+  sqlRun('DELETE FROM deliveries WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM orders WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM visits WHERE rep_id = ?', [uid], false);
   sqlRun('DELETE FROM gps_points WHERE rep_id = ?', [uid], false);
@@ -703,6 +707,34 @@ async function listPayments({ repId }) {
   return sqlAll(sql, params);
 }
 
+// ---------------- DELIVERIES ----------------
+async function createDelivery(delivery) {
+  if (isMongo()) {
+    await mdb.collection('deliveries').insertOne({ ...delivery });
+    return delivery;
+  }
+  sqlRun(
+    `INSERT INTO deliveries (id, rep_id, company_name, address, receiver_name, receiver_phone, order_ref, items_summary, notes, lat, lon, accuracy, photo_url, delivered_at, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [delivery.id, delivery.rep_id, delivery.company_name, delivery.address, delivery.receiver_name, delivery.receiver_phone, delivery.order_ref, delivery.items_summary, delivery.notes, delivery.lat, delivery.lon, delivery.accuracy, delivery.photo_url, delivery.delivered_at, delivery.created_at]
+  );
+  return delivery;
+}
+
+async function listDeliveries({ repId }) {
+  if (isMongo()) {
+    const q = repId ? { rep_id: repId } : {};
+    const rows = await mdb.collection('deliveries').find(q).sort({ delivered_at: -1 }).limit(250).toArray();
+    const umap = await userMapByIds(rows.map((r) => r.rep_id));
+    return rows.map((r) => ({ ...stripId(r), rep_name: umap[r.rep_id]?.name || 'Unknown' }));
+  }
+  let sql = 'SELECT d.*, u.name AS rep_name FROM deliveries d JOIN users u ON u.id = d.rep_id WHERE 1=1';
+  const params = [];
+  if (repId) { sql += ' AND d.rep_id = ?'; params.push(repId); }
+  sql += ' ORDER BY d.delivered_at DESC LIMIT 250';
+  return sqlAll(sql, params);
+}
+
 // ---------------- TARGETS ----------------
 async function getTargetForRepMonth(repId, month) {
   if (isMongo()) return stripId(await mdb.collection('targets').findOne({ rep_id: repId, target_month: month }));
@@ -1046,6 +1078,8 @@ module.exports = {
   getOrderStatsForRepMonth,
   createPayment,
   listPayments,
+  createDelivery,
+  listDeliveries,
   getTargetForRepMonth,
   upsertTarget,
   getDashboardKpis,

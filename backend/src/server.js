@@ -562,6 +562,56 @@ function createApp(ioRef = null) {
     res.json({ payments });
   }));
 
+  // ---------------- DELIVERIES ----------------
+  app.post('/api/deliveries', requireAuth, upload.single('photo'), asyncHandler(async (req, res) => {
+    const {
+      company_name,
+      address = '',
+      receiver_name,
+      receiver_phone = '',
+      order_ref = '',
+      items_summary,
+      notes = '',
+      lat = null,
+      lon = null,
+      accuracy = null,
+    } = req.body || {};
+
+    if (!company_name || !receiver_name || !items_summary) {
+      return res.status(400).json({ error: 'company_name, receiver_name, and items_summary are required' });
+    }
+
+    const id = uuidv4();
+    const now = Date.now();
+    const photoUrl = req.file ? await db.saveMedia('deliveries', req.file) : '';
+
+    const delivery = await db.createDelivery({
+      id,
+      rep_id: req.user.id,
+      company_name: String(company_name).trim(),
+      address: String(address || '').trim(),
+      receiver_name: String(receiver_name).trim(),
+      receiver_phone: String(receiver_phone || '').trim(),
+      order_ref: String(order_ref || '').trim(),
+      items_summary: String(items_summary).trim(),
+      notes: String(notes || '').trim(),
+      lat: lat != null && lat !== '' ? Number(lat) : null,
+      lon: lon != null && lon !== '' ? Number(lon) : null,
+      accuracy: accuracy != null && accuracy !== '' ? Number(accuracy) : null,
+      photo_url: photoUrl,
+      delivered_at: now,
+      created_at: now,
+    });
+
+    res.status(201).json({ delivery });
+  }));
+
+  app.get('/api/deliveries', requireAuth, asyncHandler(async (req, res) => {
+    const repId = req.user.role === 'admin' ? (req.query.repId ? String(req.query.repId) : null) : req.user.id;
+    const deliveries = await db.listDeliveries({ repId });
+    res.json({ deliveries });
+  }));
+
   // ---------------- PHARMACIST QUERIES ----------------
   app.post('/api/queries', requireAuth, upload.single('photo'), asyncHandler(async (req, res) => {
     const {

@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     static final int REQ_INIT_PERMS = 102;
     static final int REQ_CAM_SELFIE = 201;
     static final int REQ_CAM_VISIT = 202;
+    static final int REQ_CAM_DELIVERY = 203;
 
     Typeface pop;
     LinearLayout rootShell;
@@ -43,12 +44,16 @@ public final class MainActivity extends Activity {
     LinearLayout bottomNav;
 
     String tab = "Home";
-    String subForm = ""; // "", "visit", "order", "payment"
+    String subForm = ""; // "", "visit"
+    boolean visitIncludeOrder = false;
+    boolean visitIncludePayment = false;
     YearMonth selectedMonth = YearMonth.now(ZoneId.of("Asia/Kolkata"));
 
     byte[] pendingSelfieJpeg = null;
     byte[] pendingVisitJpeg = null;
+    byte[] pendingDeliveryJpeg = null;
     ImageView visitPreview = null;
+    ImageView deliveryPreview = null;
     String prefillCompany = "";
     String prefillStopId = "";
 
@@ -550,15 +555,20 @@ public final class MainActivity extends Activity {
         txt(body, "Quick Actions", 15, NAVY, true);
         LinearLayout r1 = new LinearLayout(this);
         r1.setOrientation(LinearLayout.HORIZONTAL);
-        r1.addView(quickTile("Log Visit", "Store photo & notes", BLUE, () -> { tab = "Log"; subForm = "visit"; render(); }), tileLp(true));
-        r1.addView(quickTile("Book Order", "Auto-updates target", GREEN, () -> { tab = "Log"; subForm = "order"; render(); }), tileLp(false));
+        r1.addView(quickTile("Log Visit", "Visit, order & payment", BLUE, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = false; render(); }), tileLp(true));
+        r1.addView(quickTile("Book Order", "Visit + order toggle", GREEN, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = true; visitIncludePayment = false; render(); }), tileLp(false));
         body.addView(r1);
 
         LinearLayout r2 = new LinearLayout(this);
         r2.setOrientation(LinearLayout.HORIZONTAL);
-        r2.addView(quickTile("Collect Payment", "UPI / Cash / UTR", 0xFFB45309, () -> { tab = "Log"; subForm = "payment"; render(); }), tileLp(true));
+        r2.addView(quickTile("Collect Payment", "Visit + payment toggle", 0xFFB45309, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = true; render(); }), tileLp(true));
         r2.addView(quickTile("Today's Route", "View assigned stops", NAVY, () -> { tab = "Route"; subForm = ""; render(); }), tileLp(false));
         body.addView(r2);
+
+        LinearLayout r3 = new LinearLayout(this);
+        r3.setOrientation(LinearLayout.HORIZONTAL);
+        r3.addView(quickTile("Order Delivery", "Out-of-beat order delivery", 0xFF0F766E, () -> { tab = "Log"; subForm = "delivery"; render(); }), tileLp(false));
+        body.addView(r3);
     }
 
     LinearLayout.LayoutParams tileLp(boolean left) {
@@ -673,6 +683,12 @@ public final class MainActivity extends Activity {
             if (visitPreview != null) {
                 visitPreview.setImageBitmap(bmp);
                 visitPreview.setVisibility(View.VISIBLE);
+            }
+        } else if (reqCode == REQ_CAM_DELIVERY) {
+            pendingDeliveryJpeg = bytes;
+            if (deliveryPreview != null) {
+                deliveryPreview.setImageBitmap(bmp);
+                deliveryPreview.setVisibility(View.VISIBLE);
             }
         }
     }
@@ -962,16 +978,16 @@ public final class MainActivity extends Activity {
     // ---------------- ACTIVITY (VISIT / ORDER / PAYMENT) ----------------
     void renderActivityTab() {
         if ("visit".equals(subForm)) { renderVisitForm(); return; }
-        if ("order".equals(subForm)) { renderOrderForm(); return; }
-        if ("payment".equals(subForm)) { renderPaymentForm(); return; }
+        if ("delivery".equals(subForm)) { renderDeliveryForm(); return; }
 
         txt(body, "Field Activity", 20, NAVY, true);
-        TextView sub = txt(body, "Choose an activity to record and submit to office.", 13, GRAY, false);
+        TextView sub = txt(body, "Open visit form (with Order/Payment toggles) or log an out-of-beat delivery.", 13, GRAY, false);
         ((LinearLayout.LayoutParams) sub.getLayoutParams()).bottomMargin = dp(12);
 
-        activityCard("Log Outlet Visit", "Record person met, store photo & GPS location", BLUE, () -> { subForm = "visit"; render(); });
-        activityCard("Book Sales Order", "Submit SKU, quantity & auto-update monthly target", GREEN, () -> { subForm = "order"; render(); });
-        activityCard("Record Payment Collection", "Log UPI, cash, cheque or bank transfer UTR", 0xFFB45309, () -> { subForm = "payment"; render(); });
+        activityCard("Log Outlet Visit", "Record person met, store photo & optional order/payment", BLUE, () -> { subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = false; render(); });
+        activityCard("Book Sales Order", "Opens visit form with Order Details toggled ON", GREEN, () -> { subForm = "visit"; visitIncludeOrder = true; visitIncludePayment = false; render(); });
+        activityCard("Record Payment Collection", "Opens visit form with Payment Collection toggled ON", 0xFFB45309, () -> { subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = true; render(); });
+        activityCard("Order Delivery (Out-of-Beat)", "Share delivery details when delivering an order outside beat", 0xFF0F766E, () -> { subForm = "delivery"; render(); });
     }
 
     void activityCard(String title, String desc, int accent, Runnable onClick) {
@@ -1011,8 +1027,30 @@ public final class MainActivity extends Activity {
         EditText phone = input(c, "Contact Phone (Optional)", "", InputType.TYPE_CLASS_PHONE);
         Spinner cat = dropdown(c, "Category", new String[]{"Pharmacy", "Hospital", "Distributor", "Clinic", "Other"});
         EditText notes = input(c, "Discussion Notes", "", InputType.TYPE_CLASS_TEXT);
-        EditText nextDt = input(c, "Next Visit Date (YYYY-MM-DD; optional)", "", InputType.TYPE_CLASS_TEXT);
-        nextDt.setHint("e.g. 2026-12-30");
+        EditText nextDt = input(c, "Next Visit Date (Optional)", "", InputType.TYPE_NULL);
+        nextDt.setHint("Tap to select date from calendar");
+        nextDt.setFocusable(false);
+        nextDt.setClickable(true);
+        nextDt.setCursorVisible(false);
+        nextDt.setOnClickListener(v -> {
+            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"));
+            String cur = nextDt.getText().toString().trim();
+            if (cur.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                try {
+                    String[] pts = cur.split("-");
+                    cal.set(Integer.parseInt(pts[0]), Integer.parseInt(pts[1]) - 1, Integer.parseInt(pts[2]));
+                } catch (Exception ignored) {}
+            }
+            DatePickerDialog dpd = new DatePickerDialog(
+                this,
+                (view, y, m, d) -> nextDt.setText(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)),
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH)
+            );
+            dpd.setButton(DialogInterface.BUTTON_NEUTRAL, "Clear", (dlg, which) -> nextDt.setText(""));
+            dpd.show();
+        });
 
         visitPreview = new ImageView(this);
         visitPreview.setVisibility(pendingVisitJpeg != null ? View.VISIBLE : View.GONE);
@@ -1024,18 +1062,77 @@ public final class MainActivity extends Activity {
         c.addView(visitPreview, imgLp);
         btn(c, "Capture Store / Selfie Photo (Required)", 0xFFE6EFF2, NAVY, () -> openCamera(REQ_CAM_VISIT));
 
-        View sep = new View(this);
-        sep.setBackgroundColor(LINE);
-        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(-1, dp(1));
-        sepLp.setMargins(0, dp(16), 0, dp(14));
-        c.addView(sep, sepLp);
+        View sep1 = new View(this);
+        sep1.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams sep1Lp = new LinearLayout.LayoutParams(-1, dp(1));
+        sep1Lp.setMargins(0, dp(16), 0, dp(12));
+        c.addView(sep1, sep1Lp);
 
-        txt(c, "Order Details (Optional)", 16, BLUE, true);
-        txt(c, "Fill only if an order was booked during this visit; otherwise leave blank.", 12, GRAY, false);
-        EditText ordSku = input(c, "Product / SKU (Optional)", "", InputType.TYPE_CLASS_TEXT);
-        EditText ordQty = input(c, "Quantity (Optional)", "", InputType.TYPE_CLASS_NUMBER);
-        EditText ordPrice = input(c, "Unit Price ₹ (Optional)", "", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        EditText ordNotes = input(c, "Order Notes (Optional)", "", InputType.TYPE_CLASS_TEXT);
+        // Toggle 1: Optional Order Details
+        LinearLayout ordHeader = new LinearLayout(this);
+        ordHeader.setOrientation(LinearLayout.HORIZONTAL);
+        ordHeader.setGravity(Gravity.CENTER_VERTICAL);
+        ordHeader.setPadding(0, dp(4), 0, dp(4));
+        TextView ordLbl = new TextView(this);
+        ordLbl.setText("Add Order Details");
+        ordLbl.setTextSize(15);
+        ordLbl.setTextColor(BLUE);
+        ordLbl.setTypeface(pop, Typeface.BOLD);
+        ordHeader.addView(ordLbl, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch ordToggle = new Switch(this);
+        ordToggle.setChecked(visitIncludeOrder);
+        ordHeader.addView(ordToggle);
+        c.addView(ordHeader);
+
+        LinearLayout ordBox = new LinearLayout(this);
+        ordBox.setOrientation(LinearLayout.VERTICAL);
+        ordBox.setVisibility(visitIncludeOrder ? View.VISIBLE : View.GONE);
+        EditText ordSku = input(ordBox, "Product / SKU", "", InputType.TYPE_CLASS_TEXT);
+        EditText ordQty = input(ordBox, "Quantity", "", InputType.TYPE_CLASS_NUMBER);
+        EditText ordPrice = input(ordBox, "Unit Price ₹", "", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText ordNotes = input(ordBox, "Order Notes (Optional)", "", InputType.TYPE_CLASS_TEXT);
+        c.addView(ordBox);
+        ordToggle.setOnCheckedChangeListener((b, checked) -> {
+            visitIncludeOrder = checked;
+            ordBox.setVisibility(checked ? View.VISIBLE : View.GONE);
+        });
+        ordHeader.setOnClickListener(v -> ordToggle.toggle());
+
+        View sep2 = new View(this);
+        sep2.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams sep2Lp = new LinearLayout.LayoutParams(-1, dp(1));
+        sep2Lp.setMargins(0, dp(10), 0, dp(12));
+        c.addView(sep2, sep2Lp);
+
+        // Toggle 2: Optional Payment Collection
+        LinearLayout payHeader = new LinearLayout(this);
+        payHeader.setOrientation(LinearLayout.HORIZONTAL);
+        payHeader.setGravity(Gravity.CENTER_VERTICAL);
+        payHeader.setPadding(0, dp(4), 0, dp(4));
+        TextView payLbl = new TextView(this);
+        payLbl.setText("Add Payment Collection");
+        payLbl.setTextSize(15);
+        payLbl.setTextColor(0xFFB45309);
+        payLbl.setTypeface(pop, Typeface.BOLD);
+        payHeader.addView(payLbl, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch payToggle = new Switch(this);
+        payToggle.setChecked(visitIncludePayment);
+        payHeader.addView(payToggle);
+        c.addView(payHeader);
+
+        LinearLayout payBox = new LinearLayout(this);
+        payBox.setOrientation(LinearLayout.VERTICAL);
+        payBox.setVisibility(visitIncludePayment ? View.VISIBLE : View.GONE);
+        EditText payAmt = input(payBox, "Amount Collected (₹)", "", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        Spinner payMode = dropdown(payBox, "Payment Mode", new String[]{"upi", "cash", "bank_transfer", "cheque"});
+        EditText payRef = input(payBox, "Reference / UTR Number (Optional)", "", InputType.TYPE_CLASS_TEXT);
+        EditText payNotes = input(payBox, "Payment Notes (Optional)", "", InputType.TYPE_CLASS_TEXT);
+        c.addView(payBox);
+        payToggle.setOnCheckedChangeListener((b, checked) -> {
+            visitIncludePayment = checked;
+            payBox.setVisibility(checked ? View.VISIBLE : View.GONE);
+        });
+        payHeader.setOnClickListener(v -> payToggle.toggle());
 
         btn(c, "Submit Visit", BLUE, 0xFFFFFFFF, () -> {
             String co = comp.getText().toString().trim();
@@ -1049,15 +1146,15 @@ public final class MainActivity extends Activity {
                 openCamera(REQ_CAM_VISIT);
                 return;
             }
+            boolean doOrder = ordToggle.isChecked();
             String sSku = ordSku.getText().toString().trim();
             String sQty = ordQty.getText().toString().trim();
             String sPrice = ordPrice.getText().toString().trim();
-            boolean anyOrder = !sSku.isEmpty() || !sQty.isEmpty() || !sPrice.isEmpty();
             int qVal = 0;
             double pVal = 0;
-            if (anyOrder) {
+            if (doOrder) {
                 if (sSku.isEmpty() || sQty.isEmpty() || sPrice.isEmpty()) {
-                    toast("Enter SKU, Quantity, and Unit Price for the order (or leave all blank).");
+                    toast("Enter SKU, Quantity, and Unit Price for the order (or turn off Order toggle).");
                     return;
                 }
                 try {
@@ -1066,6 +1163,22 @@ public final class MainActivity extends Activity {
                     if (qVal <= 0 || pVal <= 0) throw new IllegalArgumentException();
                 } catch (Exception ex) {
                     toast("Enter valid positive Quantity and Unit Price.");
+                    return;
+                }
+            }
+            boolean doPayment = payToggle.isChecked();
+            String sPayAmt = payAmt.getText().toString().trim();
+            double payVal = 0;
+            if (doPayment) {
+                if (sPayAmt.isEmpty()) {
+                    toast("Enter collected amount (or turn off Payment toggle).");
+                    return;
+                }
+                try {
+                    payVal = Double.parseDouble(sPayAmt);
+                    if (payVal <= 0) throw new IllegalArgumentException();
+                } catch (Exception ex) {
+                    toast("Enter valid positive Payment Amount.");
                     return;
                 }
             }
@@ -1093,43 +1206,149 @@ public final class MainActivity extends Activity {
             f.put("accuracy", String.valueOf(loc.getAccuracy()));
             final int finalQ = qVal;
             final double finalP = pVal;
+            final double finalPay = payVal;
+            final String finalPayMode = String.valueOf(payMode.getSelectedItem());
+            final String finalPayRef = payRef.getText().toString().trim();
+            final String finalPayNotes = payNotes.getText().toString().trim();
+            final String finalOrdNotes = ordNotes.getText().toString().trim();
             toast("Uploading visit...");
             ApiClient.uploadMultipart(this, "/api/visits", f, "photo", pendingVisitJpeg, "visit.jpg", (ok, data, err) -> {
                 if (!ok) { toast(err); return; }
                 pendingVisitJpeg = null;
                 prefillCompany = "";
                 prefillStopId = "";
-                if (anyOrder) {
-                    try {
-                        JSONObject vObj = data != null ? data.optJSONObject("visit") : null;
-                        JSONObject ob = new JSONObject()
-                            .put("company_name", co)
-                            .put("sku", sSku)
-                            .put("qty", finalQ)
-                            .put("unit_price", finalP)
-                            .put("notes", ordNotes.getText().toString().trim());
-                        if (vObj != null && !vObj.optString("id").isEmpty()) ob.put("visit_id", vObj.optString("id"));
-                        ApiClient.request(this, "POST", "/api/orders", ob, (ok2, d2, e2) -> {
-                            if (!ok2) {
-                                toast("Visit saved, but order failed: " + e2);
-                            } else {
-                                JSONObject t = d2 != null ? d2.optJSONObject("target") : null;
-                                toast(t != null
-                                    ? "Visit & Order saved! Remaining Target: ₹" + Math.round(t.optDouble("remaining_amount"))
-                                    : "Visit & Order saved!");
-                            }
-                            runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
-                        });
-                        return;
-                    } catch (Exception ignored) {}
-                }
-                toast("Visit uploaded to Admin!");
-                runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
+                JSONObject vObj = data != null ? data.optJSONObject("visit") : null;
+                String visitId = vObj != null ? vObj.optString("id", "") : "";
+                submitFollowups(co, visitId, doOrder, sSku, finalQ, finalP, finalOrdNotes, doPayment, finalPay, finalPayMode, finalPayRef, finalPayNotes);
             });
         });
         btn(c, "Back", 0xFFE6EFF2, NAVY, () -> {
             prefillCompany = "";
             prefillStopId = "";
+            visitIncludeOrder = false;
+            visitIncludePayment = false;
+            subForm = "";
+            render();
+        });
+    }
+
+    void submitFollowups(String co, String visitId,
+                         boolean doOrder, String sku, int qty, double price, String ordNotes,
+                         boolean doPayment, double payAmt, String payMode, String payRef, String payNotes) {
+        Runnable finish = () -> runOnUiThread(() -> {
+            visitIncludeOrder = false;
+            visitIncludePayment = false;
+            tab = "Home";
+            subForm = "";
+            render();
+        });
+        Runnable runPayment = () -> {
+            if (!doPayment) { finish.run(); return; }
+            try {
+                JSONObject pb = new JSONObject()
+                    .put("company_name", co)
+                    .put("amount", payAmt)
+                    .put("mode", payMode)
+                    .put("reference_no", payRef)
+                    .put("notes", payNotes);
+                if (!visitId.isEmpty()) pb.put("visit_id", visitId);
+                ApiClient.request(this, "POST", "/api/payments", pb, (okP, dP, eP) -> {
+                    toast(okP ? (doOrder ? "Visit, Order & Payment saved!" : "Visit & Payment saved!") : ("Visit saved, payment failed: " + eP));
+                    finish.run();
+                });
+            } catch (Exception ex) {
+                finish.run();
+            }
+        };
+        if (doOrder) {
+            try {
+                JSONObject ob = new JSONObject()
+                    .put("company_name", co)
+                    .put("sku", sku)
+                    .put("qty", qty)
+                    .put("unit_price", price)
+                    .put("notes", ordNotes);
+                if (!visitId.isEmpty()) ob.put("visit_id", visitId);
+                ApiClient.request(this, "POST", "/api/orders", ob, (okO, dO, eO) -> {
+                    if (!okO) {
+                        toast("Visit saved, order failed: " + eO);
+                    } else if (!doPayment) {
+                        JSONObject t = dO != null ? dO.optJSONObject("target") : null;
+                        toast(t != null
+                            ? "Visit & Order saved! Remaining Target: ₹" + Math.round(t.optDouble("remaining_amount"))
+                            : "Visit & Order saved!");
+                    }
+                    runPayment.run();
+                });
+                return;
+            } catch (Exception ex) {
+                runPayment.run();
+                return;
+            }
+        }
+        if (doPayment) {
+            runPayment.run();
+            return;
+        }
+        toast("Visit uploaded to Admin!");
+        finish.run();
+    }
+
+    void renderDeliveryForm() {
+        LinearLayout c = card();
+        txt(c, "Order Delivery (Out-of-Beat)", 20, NAVY, true);
+        txt(c, "Share delivery details for orders delivered outside your assigned beat.", 12, GRAY, false);
+
+        EditText comp = input(c, "Store / Party Name *", "", InputType.TYPE_CLASS_TEXT);
+        EditText addr = input(c, "Delivery Address / Area (Optional)", "", InputType.TYPE_CLASS_TEXT);
+        EditText recName = input(c, "Delivered To (Receiver Name) *", "", InputType.TYPE_CLASS_TEXT);
+        EditText recPhone = input(c, "Receiver Phone (Optional)", "", InputType.TYPE_CLASS_PHONE);
+        EditText ordRef = input(c, "Order / Invoice No. (Optional)", "", InputType.TYPE_CLASS_TEXT);
+        EditText items = input(c, "Items / Qty Delivered *", "", InputType.TYPE_CLASS_TEXT);
+        EditText notes = input(c, "Delivery Notes (Optional)", "", InputType.TYPE_CLASS_TEXT);
+
+        deliveryPreview = new ImageView(this);
+        deliveryPreview.setVisibility(pendingDeliveryJpeg != null ? View.VISIBLE : View.GONE);
+        if (pendingDeliveryJpeg != null) {
+            deliveryPreview.setImageBitmap(BitmapFactory.decodeByteArray(pendingDeliveryJpeg, 0, pendingDeliveryJpeg.length));
+        }
+        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(120), dp(120));
+        imgLp.bottomMargin = dp(8);
+        c.addView(deliveryPreview, imgLp);
+        btn(c, "Capture Delivery Photo (Optional)", 0xFFE6EFF2, NAVY, () -> openCamera(REQ_CAM_DELIVERY));
+
+        btn(c, "Submit Delivery", 0xFF0F766E, 0xFFFFFFFF, () -> {
+            String co = comp.getText().toString().trim();
+            String rn = recName.getText().toString().trim();
+            String it = items.getText().toString().trim();
+            if (co.isEmpty() || rn.isEmpty() || it.isEmpty()) {
+                toast("Store/Party Name, Receiver Name, and Items Delivered are required.");
+                return;
+            }
+            Map<String, String> f = new HashMap<>();
+            f.put("company_name", co);
+            f.put("address", addr.getText().toString().trim());
+            f.put("receiver_name", rn);
+            f.put("receiver_phone", recPhone.getText().toString().trim());
+            f.put("order_ref", ordRef.getText().toString().trim());
+            f.put("items_summary", it);
+            f.put("notes", notes.getText().toString().trim());
+            Location loc = bestLocation();
+            if (loc != null) {
+                f.put("lat", String.valueOf(loc.getLatitude()));
+                f.put("lon", String.valueOf(loc.getLongitude()));
+                f.put("accuracy", String.valueOf(loc.getAccuracy()));
+            }
+            toast("Submitting delivery...");
+            ApiClient.uploadMultipart(this, "/api/deliveries", f, "photo", pendingDeliveryJpeg, "delivery.jpg", (ok, data, err) -> {
+                if (!ok) { toast(err); return; }
+                pendingDeliveryJpeg = null;
+                toast("Delivery details shared with Admin!");
+                runOnUiThread(() -> { tab = "Home"; subForm = ""; render(); });
+            });
+        });
+        btn(c, "Back", 0xFFE6EFF2, NAVY, () -> {
+            pendingDeliveryJpeg = null;
             subForm = "";
             render();
         });

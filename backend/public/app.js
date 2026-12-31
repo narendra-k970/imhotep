@@ -694,9 +694,11 @@ async function loadOrdersAndPayments() {
   if ($('filterMonth').value) qs.set('month', $('filterMonth').value);
   if ($('filterRep').value) qs.set('repId', $('filterRep').value);
 
-  const [ordersData, paymentsData] = await Promise.all([
+  const repQs = $('filterRep').value ? '?repId=' + encodeURIComponent($('filterRep').value) : '';
+  const [ordersData, paymentsData, deliveriesData] = await Promise.all([
     api(`/api/orders?${qs.toString()}`),
-    api(`/api/payments${$('filterRep').value ? '?repId=' + encodeURIComponent($('filterRep').value) : ''}`),
+    api(`/api/payments${repQs}`),
+    api(`/api/deliveries${repQs}`),
   ]);
 
   $('ordersBody').innerHTML = ordersData.orders.length
@@ -731,6 +733,22 @@ async function loadOrdersAndPayments() {
         `)
         .join('')
     : '<tr><td colspan="7" class="muted">No payments logged yet.</td></tr>';
+
+  $('deliveriesBody').innerHTML = deliveriesData.deliveries.length
+    ? deliveriesData.deliveries
+        .map((d) => `
+          <tr>
+            <td>${fmtTime(d.delivered_at)}</td>
+            <td><strong>${esc(d.rep_name)}</strong></td>
+            <td><strong>${esc(d.company_name)}</strong>${d.address ? `<br><span class="muted">${esc(d.address)}</span>` : ''}</td>
+            <td>${esc(d.receiver_name)}${d.receiver_phone ? `<br><span class="muted">${esc(d.receiver_phone)}</span>` : ''}</td>
+            <td>${d.order_ref ? `<span class="badge badge-blue">${esc(d.order_ref)}</span><br>` : ''}${esc(d.items_summary)}${d.notes ? `<br><span class="muted">${esc(d.notes)}</span>` : ''}</td>
+            <td>${d.lat != null && d.lon != null ? `<a href="https://maps.google.com/?q=${d.lat},${d.lon}" target="_blank">${Number(d.lat).toFixed(4)}, ${Number(d.lon).toFixed(4)}</a>` : '<span class="muted">—</span>'}</td>
+            <td>${d.photo_url ? `<img src="${esc(d.photo_url)}" class="thumb" onclick="showPhoto('${esc(d.photo_url)}','Delivery Photo')">` : '<span class="muted">—</span>'}</td>
+          </tr>
+        `)
+        .join('')
+    : '<tr><td colspan="7" class="muted">No deliveries logged yet.</td></tr>';
 }
 
 // ---------------- TARGETS ----------------
