@@ -612,6 +612,12 @@ function createApp(ioRef = null) {
     res.json({ deliveries });
   }));
 
+  app.get('/api/rep/today-summary', requireAuth, asyncHandler(async (req, res) => {
+    const date = req.query.date ? String(req.query.date) : db.todayIST();
+    const summary = await db.getRepTodaySummary(req.user.id, date);
+    res.json({ summary });
+  }));
+
   // ---------------- PHARMACIST QUERIES ----------------
   app.post('/api/queries', requireAuth, upload.single('photo'), asyncHandler(async (req, res) => {
     const {

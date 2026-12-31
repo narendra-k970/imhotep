@@ -551,24 +551,83 @@ public final class MainActivity extends Activity {
             }
         }));
 
-        // 3. Quick Actions 2x2 Grid
+        // 3. Today's Summary (Visits, Orders, Payments, Deliveries)
+        txt(body, "Today's Summary", 15, NAVY, true);
+        LinearLayout sRow1 = new LinearLayout(this);
+        sRow1.setOrientation(LinearLayout.HORIZONTAL);
+        TextView[] kpiVisit = statTile(sRow1, "Visits Today", "—", "Store visits", BLUE, true, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = false; render(); });
+        TextView[] kpiOrder = statTile(sRow1, "Orders Today", "—", "0 Orders", GREEN, false, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = true; visitIncludePayment = false; render(); });
+        body.addView(sRow1);
+
+        LinearLayout sRow2 = new LinearLayout(this);
+        sRow2.setOrientation(LinearLayout.HORIZONTAL);
+        TextView[] kpiPay = statTile(sRow2, "Payments Today", "—", "0 Collected", 0xFFB45309, true, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = true; render(); });
+        TextView[] kpiDel = statTile(sRow2, "Deliveries Today", "—", "Out-of-beat", 0xFF0F766E, false, () -> { tab = "Log"; subForm = "delivery"; render(); });
+        body.addView(sRow2);
+
+        ApiClient.request(this, "GET", "/api/rep/today-summary", null, (ok, data, err) -> runOnUiThread(() -> {
+            if (!ok || data == null) return;
+            JSONObject s = data.optJSONObject("summary");
+            if (s == null) return;
+            int vc = s.optInt("visits_count");
+            int oc = s.optInt("orders_count");
+            double oa = s.optDouble("orders_amount");
+            int pc = s.optInt("payments_count");
+            double pa = s.optDouble("payments_amount");
+            int dc = s.optInt("deliveries_count");
+
+            kpiVisit[0].setText(String.valueOf(vc));
+            kpiVisit[1].setText(vc == 1 ? "1 Visit logged" : vc + " Visits logged");
+            kpiOrder[0].setText("₹" + Math.round(oa));
+            kpiOrder[1].setText(oc == 1 ? "1 Order booked" : oc + " Orders booked");
+            kpiPay[0].setText("₹" + Math.round(pa));
+            kpiPay[1].setText(pc == 1 ? "1 Payment" : pc + " Payments");
+            kpiDel[0].setText(String.valueOf(dc));
+            kpiDel[1].setText(dc == 1 ? "1 Delivery" : dc + " Deliveries");
+        }));
+
+        // 4. Quick Actions (2 clean actions)
         txt(body, "Quick Actions", 15, NAVY, true);
         LinearLayout r1 = new LinearLayout(this);
         r1.setOrientation(LinearLayout.HORIZONTAL);
         r1.addView(quickTile("Log Visit", "Visit, order & payment", BLUE, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = false; render(); }), tileLp(true));
-        r1.addView(quickTile("Book Order", "Visit + order toggle", GREEN, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = true; visitIncludePayment = false; render(); }), tileLp(false));
+        r1.addView(quickTile("Order Delivery", "Out-of-beat delivery", 0xFF0F766E, () -> { tab = "Log"; subForm = "delivery"; render(); }), tileLp(false));
         body.addView(r1);
+    }
 
-        LinearLayout r2 = new LinearLayout(this);
-        r2.setOrientation(LinearLayout.HORIZONTAL);
-        r2.addView(quickTile("Collect Payment", "Visit + payment toggle", 0xFFB45309, () -> { tab = "Log"; subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = true; render(); }), tileLp(true));
-        r2.addView(quickTile("Today's Route", "View assigned stops", NAVY, () -> { tab = "Route"; subForm = ""; render(); }), tileLp(false));
-        body.addView(r2);
+    TextView[] statTile(LinearLayout parent, String label, String bigVal, String sub, int accent, boolean left, Runnable onClick) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setBackground(cardBg(0xFFFFFFFF, 14, LINE));
+        tile.setPadding(dp(14), dp(12), dp(14), dp(12));
+        tile.setElevation(dp(2));
+        tile.setOnClickListener(v -> onClick.run());
 
-        LinearLayout r3 = new LinearLayout(this);
-        r3.setOrientation(LinearLayout.HORIZONTAL);
-        r3.addView(quickTile("Order Delivery", "Out-of-beat order delivery", 0xFF0F766E, () -> { tab = "Log"; subForm = "delivery"; render(); }), tileLp(false));
-        body.addView(r3);
+        TextView lTv = new TextView(this);
+        lTv.setText(label);
+        lTv.setTextSize(12);
+        lTv.setTextColor(GRAY);
+        lTv.setTypeface(pop, Typeface.BOLD);
+        tile.addView(lTv);
+
+        TextView vTv = new TextView(this);
+        vTv.setText(bigVal);
+        vTv.setTextSize(20);
+        vTv.setTextColor(accent);
+        vTv.setTypeface(pop, Typeface.BOLD);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+        vlp.topMargin = dp(2);
+        tile.addView(vTv, vlp);
+
+        TextView sTv = new TextView(this);
+        sTv.setText(sub);
+        sTv.setTextSize(11);
+        sTv.setTextColor(GRAY);
+        sTv.setTypeface(pop);
+        tile.addView(sTv);
+
+        parent.addView(tile, tileLp(left));
+        return new TextView[]{vTv, sTv};
     }
 
     LinearLayout.LayoutParams tileLp(boolean left) {
@@ -985,8 +1044,6 @@ public final class MainActivity extends Activity {
         ((LinearLayout.LayoutParams) sub.getLayoutParams()).bottomMargin = dp(12);
 
         activityCard("Log Outlet Visit", "Record person met, store photo & optional order/payment", BLUE, () -> { subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = false; render(); });
-        activityCard("Book Sales Order", "Opens visit form with Order Details toggled ON", GREEN, () -> { subForm = "visit"; visitIncludeOrder = true; visitIncludePayment = false; render(); });
-        activityCard("Record Payment Collection", "Opens visit form with Payment Collection toggled ON", 0xFFB45309, () -> { subForm = "visit"; visitIncludeOrder = false; visitIncludePayment = true; render(); });
         activityCard("Order Delivery (Out-of-Beat)", "Share delivery details when delivering an order outside beat", 0xFF0F766E, () -> { subForm = "delivery"; render(); });
     }
 

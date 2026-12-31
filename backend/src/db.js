@@ -759,6 +759,41 @@ async function upsertTarget(repId, month, amount, now) {
 }
 
 // ---------------- DASHBOARD KPIs ----------------
+async function getRepTodaySummary(repId, date) {
+  if (isMongo()) {
+    const startDay = new Date(`${date}T00:00:00.000+05:30`).getTime();
+    const endDay = startDay + 86400000;
+    const [visitsCount, ordersRows, paymentsRows, deliveriesCount] = await Promise.all([
+      mdb.collection('visits').countDocuments({ rep_id: repId, visited_at: { $gte: startDay, $lt: endDay } }),
+      mdb.collection('orders').find({ rep_id: repId, created_at: { $gte: startDay, $lt: endDay }, status: { $ne: 'cancelled' } }).toArray(),
+      mdb.collection('payments').find({ rep_id: repId, collected_at: { $gte: startDay, $lt: endDay } }).toArray(),
+      mdb.collection('deliveries').countDocuments({ rep_id: repId, delivered_at: { $gte: startDay, $lt: endDay } }),
+    ]);
+    return {
+      date,
+      visits_count: visitsCount,
+      orders_count: ordersRows.length,
+      orders_amount: ordersRows.reduce((s, o) => s + Number(o.total_amount || 0), 0),
+      payments_count: paymentsRows.length,
+      payments_amount: paymentsRows.reduce((s, p) => s + Number(p.amount || 0), 0),
+      deliveries_count: deliveriesCount,
+    };
+  }
+  const v = sqlOne("SELECT COUNT(*) AS cnt FROM visits WHERE rep_id = ? AND strftime('%Y-%m-%d', visited_at/1000 + 19800, 'unixepoch') = ?", [repId, date]);
+  const o = sqlOne("SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount),0) AS amt FROM orders WHERE rep_id = ? AND status != 'cancelled' AND strftime('%Y-%m-%d', created_at/1000 + 19800, 'unixepoch') = ?", [repId, date]);
+  const p = sqlOne("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS amt FROM payments WHERE rep_id = ? AND strftime('%Y-%m-%d', collected_at/1000 + 19800, 'unixepoch') = ?", [repId, date]);
+  const d = sqlOne("SELECT COUNT(*) AS cnt FROM deliveries WHERE rep_id = ? AND strftime('%Y-%m-%d', delivered_at/1000 + 19800, 'unixepoch') = ?", [repId, date]);
+  return {
+    date,
+    visits_count: v ? v.cnt : 0,
+    orders_count: o ? o.cnt : 0,
+    orders_amount: o ? o.amt : 0,
+    payments_count: p ? p.cnt : 0,
+    payments_amount: p ? p.amt : 0,
+    deliveries_count: d ? d.cnt : 0,
+  };
+}
+
 async function getDashboardKpis(date, month) {
   if (isMongo()) {
     const startDay = new Date(`${date}T00:00:00.000+05:30`).getTime();
@@ -1082,6 +1117,7 @@ module.exports = {
   listDeliveries,
   getTargetForRepMonth,
   upsertTarget,
+  getRepTodaySummary,
   getDashboardKpis,
   upsertDevice,
   setDeviceOnline,
